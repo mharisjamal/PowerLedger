@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using PowerLedger.Contracts;
 using PowerLedger.Sensors;
 
@@ -15,6 +16,7 @@ internal sealed class StatusBoard
     private SharingStatus? _sharing;
     private HouseholdStatus? _household;
     private UpdateStatus? _updates;
+    private ImmutableDictionary<string, SourceStatus> _lines = ImmutableDictionary<string, SourceStatus>.Empty;
     private int _discreteGpu;
 
     /// <summary>The loop's latest status with sharing's, the household's and updates'; null until the loop has published one.</summary>
@@ -29,6 +31,8 @@ internal sealed class StatusBoard
             var updates = Volatile.Read(ref _updates);
             if (sharing is not null) status = status with { Sharing = sharing };
             if (updates is not null) status = status with { Updates = updates };
+            var lines = Volatile.Read(ref _lines);
+            if (!lines.IsEmpty) status = status with { Sources = [.. status.Sources, .. lines.Values.OrderBy(line => line.Name, StringComparer.Ordinal)] };
             return household is not null ? status with { Household = household } : status;
         }
     }
@@ -56,6 +60,10 @@ internal sealed class StatusBoard
 
     /// <summary>How updates stand, from the update worker.</summary>
     public void Publish(UpdateStatus updates) => Volatile.Write(ref _updates, updates);
+
+    /// <summary>A status line of the service's own beside the sensors' (Plan AG: Windows' own estimates and power model),
+    /// kept by its name, the latest replacing the one before.</summary>
+    public void PublishLine(SourceStatus line) => ImmutableInterlocked.AddOrUpdate(ref _lines, line.Name, line, (_, _) => line);
 
     public void PublishDiscreteGpu(bool present) => Volatile.Write(ref _discreteGpu, present ? 1 : 0);
 }

@@ -41,8 +41,9 @@ internal sealed class AppsViewModel : ObservableObject, IDisposable
     private string? _note;
     private bool _hasCost;
 
-    /// <summary>One read: the period and its range as they were read, and what came back (null when it couldn't be read).</summary>
-    private sealed record Reading(AppsPeriod Period, DateRange Range, AppsRange? Apps);
+    /// <summary>One read: the period and its range as they were read, and what came back (null when it couldn't be read),
+    /// with Windows' own estimates for the same hours (Plan AG).</summary>
+    private sealed record Reading(AppsPeriod Period, DateRange Range, AppsRange? Apps, IReadOnlyDictionary<string, WindowsShare>? Windows = null);
 
     public AppsViewModel(IAppHistory history, UiThreads threads, TimeProvider clock, TimeZoneInfo zone, CultureInfo culture)
     {
@@ -132,13 +133,28 @@ internal sealed class AppsViewModel : ObservableObject, IDisposable
             {
                 apps = null;
             }
+            var windows = apps is null ? null : Estimates(apps);
             _threads.Post(() =>
             {
                 if (read != _reads) return;
-                _read = new Reading(period, range, apps);
+                _read = new Reading(period, range, apps, windows);
                 Rebuild();
             });
         });
+    }
+
+    /// <summary>Windows' own estimates for the hours <paramref name="apps"/> covers; none when they cannot be read, which
+    /// leaves the apps as they are.</summary>
+    private IReadOnlyDictionary<string, WindowsShare>? Estimates(AppsRange apps)
+    {
+        try
+        {
+            return _history.Estimates(apps);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return null;
+        }
     }
 
     private DateRange RangeFor(AppsPeriod period, DateTimeOffset now) => period switch
@@ -153,7 +169,7 @@ internal sealed class AppsViewModel : ObservableObject, IDisposable
     {
         if (_read is not { } read) return;
         var apps = read.Apps;
-        Rows = apps is null ? [] : AppLedger.Rows(apps, _culture, _open);
+        Rows = apps is null ? [] : AppLedger.Rows(apps, _culture, _open, read.Windows);
         Message = apps is null ? Unreadable : Rows.Count == 0 ? AppLedger.Waiting(apps, read.Range, _zone, _culture) : null;
         HasCost = apps?.Currency is not null;
         Summary = Rows.Count == 0 || apps is null ? "" : SummaryOf(Rows[^1], apps.Currency, read.Period);

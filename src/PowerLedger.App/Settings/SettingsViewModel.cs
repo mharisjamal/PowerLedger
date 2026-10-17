@@ -434,10 +434,12 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         Database = (megabytes < 10 ? megabytes.ToString("0.0", _culture) : megabytes.ToString("0", _culture)) + " MB";
     }
 
-    private static SourceLine Line(SourceStatus source)
+    internal static SourceLine Line(SourceStatus source)
     {
         var name = source.Name switch
         {
+            "windows-estimates" => "Windows' own estimates",            // Plan AG: how far Windows' estimates by app agree
+            "windows-model" => "Windows' power model",                    // and the power model tables Windows keeps
             "energy-meter" => "Processor energy meter",
             "battery" => "Battery",
             "cpu-load" => "Processor load",

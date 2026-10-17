@@ -9,9 +9,14 @@ internal sealed class FakeAppHistory : IAppHistory
 
     public List<DateRange> Reads { get; } = [];
 
+    /// <summary>Windows' own estimates for the apps read (Plan AG); none unless told.</summary>
+    public Func<AppsRange, IReadOnlyDictionary<string, WindowsShare>>? Estimates { get; set; }
+
     public AppsRange? Apps(DateRange range)
     {
         lock (Reads) Reads.Add(range);
         return Answer(range);
     }
+
+    IReadOnlyDictionary<string, WindowsShare> IAppHistory.Estimates(AppsRange apps) => Estimates?.Invoke(apps) ?? new Dictionary<string, WindowsShare>();
 }
