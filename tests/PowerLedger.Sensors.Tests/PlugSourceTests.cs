@@ -8,7 +8,10 @@ namespace PowerLedger.Sensors.Tests;
 /// it last read while that is fresh.</summary>
 public class PlugSourceTests
 {
-    private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(500);
+    /// <summary>The service's own time limit for a read: a shorter one turned a slow first exchange under load into "did not
+    /// answer in time" (see <see cref="PlugConnectionTests"/>), which no test here is about.</summary>
+    private static readonly TimeSpan Limit = PlugNetwork.DefaultTimeout;
+
     private TimeSpan _now = TimeSpan.FromMinutes(1);
 
     [Fact]
@@ -126,7 +129,7 @@ public class PlugSourceTests
         watts.ShouldBe(63.2);
     }
 
-    private PlugSource Source(Func<PlugTarget?> target) => new(target, () => _now, runsItself: false, Short);
+    private PlugSource Source(Func<PlugTarget?> target) => new(target, () => _now, runsItself: false, Limit);
 
     private static SampleDraft Tick(PlugSource source)
     {

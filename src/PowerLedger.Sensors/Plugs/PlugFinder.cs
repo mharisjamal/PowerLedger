@@ -207,10 +207,15 @@ public sealed class PlugFinder
             {
                 yield break;
             }
+            catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                // A port that isn't listening answers with an ICMP error, which Windows hands back here unless told not to.
+                continue;
+            }
             catch (SocketException)
             {
-                // A port that isn't listening on loopback answers with an ICMP error, which Windows hands back here.
-                continue;
+                // The adapter has gone, or will take nothing more: no more answers come on it, and none is waited for.
+                yield break;
             }
             yield return (received.RemoteEndPoint, received.Buffer);
         }

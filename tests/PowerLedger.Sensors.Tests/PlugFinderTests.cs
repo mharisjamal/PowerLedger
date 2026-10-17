@@ -11,7 +11,9 @@ namespace PowerLedger.Sensors.Tests;
 /// interface as their real counterparts answer on a network.</summary>
 public class PlugFinderTests
 {
-    private static readonly TimeSpan Window = TimeSpan.FromMilliseconds(600);
+    /// <summary>How long the network is listened to: the service's own window. The fakes answer at once, but under the whole
+    /// suite's load an answer can sit unread past a shorter one.</summary>
+    private static readonly TimeSpan Window = PlugFinder.DefaultWindow;
 
     [Fact]
     public async Task A_shelly_that_answers_mdns_and_a_kasa_plug_that_answers_the_broadcast_are_found_with_what_they_measure()
@@ -82,7 +84,7 @@ public class PlugFinderTests
     }
 
     private static PlugFinder Finder(IPEndPoint? mdns, IPEndPoint? kasa, int kasaPort = KasaProtocol.Port)
-        => new(() => [(IPAddress.Loopback, IPAddress.Loopback)], mdns, kasa is null ? _ => [] : _ => [kasa], kasaPort, TimeSpan.FromSeconds(2));
+        => new(() => [(IPAddress.Loopback, IPAddress.Loopback)], mdns, kasa is null ? _ => [] : _ => [kasa], kasaPort, PlugNetwork.DefaultTimeout);
 
     private static int ClosedUdpPort()
     {

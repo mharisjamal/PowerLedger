@@ -49,6 +49,9 @@ internal sealed class FakeHttpServer : IAsyncDisposable
     /// <summary>Reads requests but never answers.</summary>
     public bool Silent { get; set; }
 
+    /// <summary>How long each answer waits before it goes, as a plug busy with something else makes it.</summary>
+    public TimeSpan Delay { get; set; }
+
     public async ValueTask DisposeAsync()
     {
         _stop.Cancel();
@@ -101,6 +104,7 @@ internal sealed class FakeHttpServer : IAsyncDisposable
                 }
                 var request = new FakeHttpRequest(parts[0], parts[1], headers);
                 Requests.Enqueue(request);
+                if (Delay > TimeSpan.Zero) await Task.Delay(Delay, _stop.Token).ConfigureAwait(false);
                 if (Silent)
                 {
                     await Task.Delay(Timeout.Infinite, _stop.Token).ConfigureAwait(false);

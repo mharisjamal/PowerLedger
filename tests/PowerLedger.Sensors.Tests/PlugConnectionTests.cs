@@ -6,10 +6,22 @@ using Shouldly;
 
 namespace PowerLedger.Sensors.Tests;
 
-/// <summary>Plan AG: one plug read as its kind is read, against fakes that answer as the plugs' APIs document.</summary>
+/// <summary>Plan AG: one plug read as its kind is read, against fakes that answer as the plugs' APIs document. Each exchange
+/// has the service's own time limit, which a loaded machine's first exchange can take a good part of; only the plug that never
+/// answers is given a short one, which it always runs out (see <see cref="Limit"/>).</summary>
 public class PlugConnectionTests
 {
-    private static readonly TimeSpan Short = TimeSpan.FromMilliseconds(500);
+    /// <summary>
+    /// The time limit the tests read plugs with: the service's own. With 500 ms, and finding plugs with a 600 ms window, the plug
+    /// tests failed under load: two tests in the first full-suite run, and 3 of 20 runs of the plug tests beside 16 busy loops
+    /// on this 8-core PC, against 0 of 30 with the service's limit and window (2026-10-18). The first exchange on a cold
+    /// HttpClient, at the back of a starved thread pool, outran the short limit, and the plug read as one that did not answer in
+    /// time, which is what the limit is for but not what these tests are about.
+    /// </summary>
+    private static readonly TimeSpan Limit = PlugNetwork.DefaultTimeout;
+
+    /// <summary>For the plug that never answers: it runs out whatever the load.</summary>
+    private static readonly TimeSpan Hung = TimeSpan.FromMilliseconds(500);
 
     [Fact]
     public async Task A_later_generation_shelly_is_asked_what_it_is_once_and_then_its_switch_each_read()
@@ -84,10 +96,14 @@ public class PlugConnectionTests
     [Fact]
     public async Task A_shelly_without_a_power_meter_can_t_stand_for_the_pc()
     {
-        await using var shelly = new FakeShelly(generation: 1, meter: false);
+        await using var first = new FakeShelly(generation: 1, meter: false);
+        await using var later = new FakeShelly(generation: 2, meter: false);
 
-        (await Should.ThrowAsync<PlugException>(Connection(new PlugTarget(PlugKind.Shelly, shelly.Address, Name: "Lamp")).ReadAsync(default)))
+        (await Should.ThrowAsync<PlugException>(Connection(new PlugTarget(PlugKind.Shelly, first.Address, Name: "Lamp")).ReadAsync(default)))
             .Message.ShouldBe("Lamp has no power meter.");
+        (await Should.ThrowAsync<PlugException>(Connection(new PlugTarget(PlugKind.Shelly, later.Address, Name: "Relay")).ReadAsync(default)))
+            .Message.ShouldBe("Relay has no power meter.");
+        later.Server.Paths.ShouldBe(["/shelly", "/rpc/Switch.GetStatus?id=0", "/rpc/PM1.GetStatus?id=0"]);
     }
 
     [Fact]
@@ -165,11 +181,20 @@ public class PlugConnectionTests
         var closed = ClosedPort();
         await using var hung = new FakeHttpServer(_ => null) { Silent = true };
 
-        // Windows tries a refused connection again for about two seconds before it gives up, so this one is given longer.
-        var refused = new PlugConnection(new PlugTarget(PlugKind.Shelly, $"127.0.0.1:{closed}", Name: "PC plug"), timeout: TimeSpan.FromSeconds(10));
-        (await Should.ThrowAsync<PlugException>(refused.ReadAsync(default))).Message.ShouldStartWith("PC plug can't be reached: ");
-        (await Should.ThrowAsync<PlugException>(Connection(new PlugTarget(PlugKind.Shelly, hung.Address, Name: "PC plug")).ReadAsync(default)))
-            .Message.ShouldBe("PC plug did not answer in time.");
+        // Windows tries a refused connection again for about two seconds before it gives up, well inside the limit.
+        (await Should.ThrowAsync<PlugException>(Connection(new PlugTarget(PlugKind.Shelly, $"127.0.0.1:{closed}", Name: "PC plug")).ReadAsync(default)))
+            .Message.ShouldStartWith("PC plug can't be reached: ");
+        var never = new PlugConnection(new PlugTarget(PlugKind.Shelly, hung.Address, Name: "PC plug"), timeout: Hung);
+        (await Should.ThrowAsync<PlugException>(never.ReadAsync(default))).Message.ShouldBe("PC plug did not answer in time.");
+    }
+
+    [Fact]
+    public async Task A_plug_slow_to_answer_is_still_read_while_it_answers_within_the_limit()
+    {
+        await using var shelly = new FakeShelly();
+        shelly.Server.Delay = TimeSpan.FromMilliseconds(700);
+
+        (await Connection(new PlugTarget(PlugKind.Shelly, shelly.Address)).ReadAsync(default)).Watts.ShouldBe(63.2);
     }
 
     [Theory]
@@ -215,7 +240,7 @@ public class PlugConnectionTests
         PlugNetwork.Split(address, usual).ShouldBe((host, port));
     }
 
-    private static PlugConnection Connection(PlugTarget target) => new(target, timeout: Short);
+    private static PlugConnection Connection(PlugTarget target) => new(target, timeout: Limit);
 
     private static int ClosedPort()
     {

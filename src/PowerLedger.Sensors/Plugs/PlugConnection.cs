@@ -147,7 +147,10 @@ public sealed class PlugConnection(PlugTarget target, HttpClient? http = null, T
                 }
             }
         }
-        if (read.Watts is not { } watts) throw new PlugException($"{Label} gave no reading of its power meter.");
+        // A later generation says nothing of a meter until it is asked, so one whose switch and PM1 give no watts has none; a
+        // first generation meter that says its reading is not valid has one that gave nothing this time.
+        if (read.Watts is not { } watts)
+            throw new PlugException(shelly.Generation == 1 ? $"{Label} gave no reading of its power meter." : $"{Label} has no power meter.");
         return new PlugReading(watts, read.EnergyWh, shelly.Name ?? shelly.Model);
     }
 
