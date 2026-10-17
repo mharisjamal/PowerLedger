@@ -14,6 +14,38 @@ public class SamplingLoopTests
     private static readonly DateTimeOffset Start = new(2026, 9, 12, 0, 55, 0, TimeSpan.Zero);
     private static readonly TimeZoneInfo Plus2 = TimeZoneInfo.CreateCustomTimeZone("PL+2", TimeSpan.FromHours(2), "PL+2", "PL+2");
 
+    /// <summary>Plan AG: Windows' own panel model, when made for this PC, is what the readings count for the screen, and the
+    /// status says what was found; Windows' generic figures change nothing.</summary>
+    [Fact]
+    public async Task Windows_own_model_made_for_this_pc_counts_the_screen_and_the_status_says_what_was_found()
+    {
+        var panel = WindowsDisplayModel.Read(300, 50, 0, 0, 85, 10, 1, 10, [new(0, 100), new(100, 3100)]);
+        using var t = new TestDatabase();
+        await using (var loop = new Harness(t, windowsModel: () => new Sensors.WindowsModelTables(panel, new Dictionary<string, WindowsDriveModel>(), 2)))
+        {
+            await loop.StartAsync();
+            await loop.Ticks(3);
+            await loop.StopAsync();
+
+            var diagonal = loop.Board.Settings!.Profile.DisplayDiagonalInches;
+            new RawSampleRepository(t.Db).Read(Start, Start.AddMinutes(1)).ShouldAllBe(r => Math.Abs(r.Components.Display - panel.Watts(0.5, diagonal)) < 1e-9);
+            loop.Board.Status!.Sources.ShouldContain(new SourceStatus("windows-model", true,
+                "Made for this PC: the screen, with a measured backlight curve, used where PowerLedger measures nothing. Processor curves for 2 kinds of core.", 0, null));
+        }
+
+        using var generic = new TestDatabase();
+        await using (var loop = new Harness(generic, windowsModel: () => new Sensors.WindowsModelTables(WindowsDisplayModel.Fallback, new Dictionary<string, WindowsDriveModel>(), 2)))
+        {
+            await loop.StartAsync();
+            await loop.Ticks(3);
+            await loop.StopAsync();
+
+            var profile = loop.Board.Settings!.Profile;
+            new RawSampleRepository(generic.Db).Read(Start, Start.AddMinutes(1))
+                .ShouldAllBe(r => Math.Abs(r.Components.Display - DisplayModel.PanelWatts(profile, 0.5, true)) < 1e-9);
+        }
+    }
+
     [Fact]
     public async Task Ten_minutes_with_a_sleep_in_the_middle_leave_the_right_rows_behind()
     {
@@ -916,7 +948,7 @@ public class SamplingLoopTests
             Func<FakeTimeProvider, TimeProvider>? loopClock = null, Func<bool>? watched = null, Func<BatteryCharge?>? battery = null,
             Func<bool>? signedIn = null, Func<DateTimeOffset, DateTimeOffset?>? hibernated = null,
             Func<Sensors.IProcessSource>? processes = null, Action<List<uint>>? foreground = null, DateTimeOffset? at = null,
-            Microsoft.Extensions.Logging.ILogger<SamplingLoop>? log = null)
+            Microsoft.Extensions.Logging.ILogger<SamplingLoop>? log = null, Func<Sensors.WindowsModelTables?>? windowsModel = null)
         {
             Clock = new FakeTimeProvider(at ?? Start);
             Clock.SetLocalTimeZone(Plus2);
@@ -945,7 +977,8 @@ public class SamplingLoopTests
                 SignedIn: signedIn,
                 Hibernated: hibernated,
                 Processes: processes,
-                Foreground: foreground);
+                Foreground: foreground,
+                WindowsModel: windowsModel);
             var clock = loopClock?.Invoke(Clock) ?? Clock;
             _loop = new SamplingLoop(database.Db, environment, Commands, Feed, Board, Monitors, clock, log ?? NullLogger<SamplingLoop>.Instance, options);
         }

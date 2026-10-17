@@ -130,7 +130,7 @@ public sealed partial class PowerModel
     {
         var cpu = CpuWatts(s);
         var gpu = GpuWatts(s);
-        var display = DisplayModel.PanelWatts(_profile, s);
+        var display = WindowsDefaults.PanelWatts(_options.Windows, _profile, s);   // Plan AG: Windows' own model, where made for this PC
         monitors = _monitors.Watts(s.DisplayOn);
         // Idle is the user away and the PC doing nothing; a load nobody could read counts as none, as its watts do. Idle time
         // nobody reported, with the App closed, comes in as 0, so the PC counts as in use. The card counts busy on any engine:
@@ -383,7 +383,7 @@ public sealed partial class PowerModel
 
     private double RamWatts() => _profile.RamSticks * (_profile.RamIsDdr5 ? Ddr5StickW : Ddr4StickW);
 
-    private double StorageWatts() => _profile.SsdCount * SsdW + _profile.HddCount * HddW;
+    private double StorageWatts() => (_profile.SsdCount * SsdW * (_options.Windows?.SsdScale ?? 1)) + (_profile.HddCount * HddW * (_options.Windows?.HddScale ?? 1));
 
     /// <summary>A learned rest whose figures are numbers; anything else counts as nothing learned.</summary>
     private static RestOfSystem? Learned(RestOfSystem? rest)
