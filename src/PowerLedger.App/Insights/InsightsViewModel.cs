@@ -7,13 +7,19 @@ namespace PowerLedger.App;
 /// Aero's Insights page (Aero look design §4), as Task 0 fixes it for the shell and the views: <see cref="Report"/>, read
 /// off the UI thread through <see cref="IInsights"/> as the page shows and every <see cref="RefreshEvery"/> while it does,
 /// like the other pages' Show and Hide. From each report it words the four cards the page binds to, each with the empty
-/// state design §6 gives it, and the bell's <see cref="Alerts"/>.
+/// state design §6 gives it, and the bell's <see cref="Alerts"/>. The page also holds the "While you were away" card
+/// (Plan AG, <see cref="Away"/>), which reads for itself.
 /// </summary>
-internal sealed class InsightsViewModel(IInsights insights, UiThreads threads, TimeProvider clock, TimeZoneInfo zone, CultureInfo? culture = null)
+/// <param name="away">The "While you were away" card; none leaves it off the page.</param>
+internal sealed class InsightsViewModel(
+    IInsights insights, UiThreads threads, TimeProvider clock, TimeZoneInfo zone, CultureInfo? culture = null, AwayViewModel? away = null)
     : ObservableObject
 {
     /// <summary>Hour rows change once an hour; a quarter of an hour keeps the findings fresh without reading for nothing.</summary>
     public static readonly TimeSpan RefreshEvery = TimeSpan.FromMinutes(15);
+
+    /// <summary>The "While you were away" card (Plan AG); null without one.</summary>
+    public AwayViewModel? Away => away;
 
     private const string Reading = "Reading the history";
     private const string NeedsAWeek = "Needs a week of data";

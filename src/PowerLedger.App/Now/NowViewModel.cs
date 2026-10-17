@@ -64,9 +64,11 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
     private bool _isSensorless;
     private bool _isCollecting = true;
 
+    /// <param name="away">The "While you were away" card (Plan AG), which Classic's Now shows and Midnight's Dashboard and
+    /// Aero's Insights show through it; none leaves it out.</param>
     public NowViewModel(
         IServiceLink link, IHistory history, UiThreads threads, TimeProvider clock, TimeZoneInfo zone, CultureInfo culture,
-        double co2KgPerKwh, Action startService)
+        double co2KgPerKwh, Action startService, AwayViewModel? away = null)
     {
         _link = link;
         _history = history;
@@ -75,12 +77,16 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
         _zone = zone;
         _culture = culture;
         _co2KgPerKwh = co2KgPerKwh;
+        Away = away;
         StartService = new RelayCommand(startService);
         _link.FrameReceived += OnFrame;
         _link.ConnectionChanged += OnConnectionChanged;
     }
 
     public LivePanel Live { get => _live; private set => SetProperty(ref _live, value); }
+
+    /// <summary>The "While you were away" card (Plan AG); null without one.</summary>
+    public AwayViewModel? Away { get; }
 
     public TodayLedger Today { get => _today; private set => SetProperty(ref _today, value); }
 

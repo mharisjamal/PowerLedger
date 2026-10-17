@@ -409,6 +409,51 @@
                     </Button>
                 </StackPanel>
             </Border>
+
+            <!-- Plan AG: While you were away, the apps that kept the PC busy the last time nobody was at it, each with how long
+                 and how much, as the parts table lists its rows; the time away in a tag as a KPI's period is. -->
+            <Border x:Name="AwayCard" Style="{StaticResource M.Card}" Margin="0,16,0,0" Padding="20,18,20,8" AutomationProperties.Name="While you were away"
+                    Visibility="{Binding Away.Card.Shows, Converter={StaticResource VisibleWhen}, FallbackValue=Collapsed}">
+                <StackPanel DataContext="{Binding Away.Card}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Right" Style="{StaticResource PeriodTag}" Margin="16,0,0,0" VerticalAlignment="Top"
+                                Visibility="{Binding When, Converter={StaticResource VisibleWhenText}}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource M.Text.Glyph}" FontSize="11" Text="&#xE823;" Foreground="{DynamicResource M.Ink3}" />
+                                <TextBlock x:Name="AwayWhen" Style="{StaticResource M.Text.Secondary}" FontSize="11.5" Margin="6,0,0,0" VerticalAlignment="Center" Text="{Binding When}" />
+                            </StackPanel>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource M.Text.Heading}" Text="While you were away" />
+                            <TextBlock Style="{StaticResource M.Text.Muted}" Margin="0,2,0,0" Text="The apps that kept your PC busy" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                    <TextBlock x:Name="AwayEmpty" Style="{StaticResource M.Text.Muted}" Margin="0,14,0,10" TextWrapping="Wrap" Text="{Binding Empty}"
+                               Visibility="{Binding Empty, Converter={StaticResource VisibleWhenText}}" />
+                    <ItemsControl x:Name="AwayRows" ItemsSource="{Binding Rows}" Margin="-8,12,-8,0" Focusable="False" AutomationProperties.Name="Apps that kept your PC busy">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:AwayRow}">
+                                <Border Style="{StaticResource M.Table.Row}" Padding="8,0" AutomationProperties.Name="{Binding Spoken}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="40" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <local:AppIcon Width="24" Height="24" HorizontalAlignment="Left" VerticalAlignment="Center" Path="{Binding Path}" Glyph="{Binding Glyph}"
+                                                       Tile="{DynamicResource M.Raised}" Foreground="{DynamicResource M.Ink2}" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <TextBlock Style="{StaticResource M.Text.Body}" FontWeight="Medium" Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                            <TextBlock Style="{StaticResource M.Text.Muted}" FontSize="11" Margin="0,1,0,0" Text="{Binding Busy}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Style="{StaticResource Cell}" Text="{Binding Energy}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

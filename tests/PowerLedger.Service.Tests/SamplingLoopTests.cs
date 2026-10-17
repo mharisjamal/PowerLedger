@@ -254,6 +254,33 @@ public class SamplingLoopTests
         rows.Sum(row => row.AwayWh).ShouldBe(used / 2, 1e-9);
     }
 
+    /// <summary>Plan AG: the time the session was locked is kept as the last time away once it is unlocked, with the next
+    /// minute's write; a time away still under way ends with the service.</summary>
+    [Fact]
+    public async Task The_last_time_away_is_kept_once_someone_is_back_and_when_the_service_stops()
+    {
+        using var t = new TestDatabase();
+        var processes = new FakeProcesses();
+        processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: @"C:\Program Files\Chrome\chrome.exe"), 600, 600);
+        static bool Locked(int second) => second is > 5 and <= 665 or > 720;
+        Sample Script(DateTimeOffset ts, double delta)
+            => Samples.At(ts, delta, cpuW: 8, cpuLoad: 0.4) with { SessionLocked = Locked((int)Math.Round((ts - Start).TotalSeconds)) };
+        var repo = new AppHoursRepository(t.Db);
+        await using (var loop = new Harness(t, makeSet: _ => new FakeSensorSet(Script), processes: () => processes))
+        {
+            await loop.StartAsync();
+            await loop.Ticks(720);                                  // locked for eleven minutes, then back for a minute
+            var away = repo.ReadAway().ShouldNotBeNull();
+            (away.From, away.To).ShouldBe((Start.AddSeconds(5), Start.AddSeconds(665)));
+            var chrome = away.Apps.ShouldHaveSingleItem();
+            (chrome.Key, chrome.BusySeconds).ShouldBe((@"c:\program files\chrome\chrome.exe", 660));
+
+            await loop.Ticks(660);                                  // locked again as the service stops
+            await loop.StopAsync();
+        }
+        repo.ReadAway().ShouldNotBeNull().From.ShouldBe(Start.AddSeconds(720));
+    }
+
     /// <summary>Review item 13: a resume that arrives without its suspend opens no session, so the rollups count the tick
     /// after it as awake; the apps must count it too, the same wake deciding both.</summary>
     [Fact]

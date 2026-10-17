@@ -128,6 +128,44 @@
                 </StackPanel>
             </Grid>
 
+            <!-- Plan AG: While you were away, the apps that kept the PC busy the last time nobody was at it, each with how long
+                 and how much, as a ledger of its own: the time away on the head's right, as the ledgers put their dates. -->
+            <StackPanel x:Name="Away" Margin="0,26,0,0" AutomationProperties.Name="While you were away"
+                        Visibility="{Binding Away.Card.Shows, Converter={StaticResource VisibleWhen}, FallbackValue=Collapsed}">
+                <StackPanel DataContext="{Binding Away.Card}">
+                    <Border Style="{StaticResource LedgerHead}">
+                        <DockPanel>
+                            <TextBlock x:Name="AwayWhen" DockPanel.Dock="Right" Style="{StaticResource Text.Eyebrow}" Margin="16,0,0,0" Text="{Binding When, Converter={StaticResource Upper}}" />
+                            <TextBlock Style="{StaticResource Text.Eyebrow}" Text="WHILE YOU WERE AWAY" />
+                        </DockPanel>
+                    </Border>
+                    <TextBlock x:Name="AwayEmpty" Style="{StaticResource Text.Muted}" Margin="0,10,0,0" TextWrapping="Wrap" Text="{Binding Empty}"
+                               Visibility="{Binding Empty, Converter={StaticResource VisibleWhenText}}" />
+                    <ItemsControl x:Name="AwayRows" ItemsSource="{Binding Rows}" Focusable="False" AutomationProperties.Name="Apps that kept your PC busy">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="{x:Type local:AwayRow}">
+                                <Border BorderBrush="{DynamicResource Brush.Line}" BorderThickness="0,0,0,1" Padding="0,8" AutomationProperties.Name="{Binding Spoken}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="28" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <local:AppIcon Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center" Path="{Binding Path}" Glyph="{Binding Glyph}"
+                                                       Tile="{DynamicResource Brush.Raised}" Foreground="{DynamicResource Brush.Ink3}" />
+                                        <StackPanel Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource Text.Body}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Style="{StaticResource Text.Muted}" FontSize="11" Text="{Binding Busy}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Style="{StaticResource Text.Number}" Text="{Binding Energy}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+
             <StackPanel Margin="0,26,0,0">
                 <DockPanel Margin="0,0,0,8">
                     <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.Eyebrow}" Text="WATTS" />

@@ -172,5 +172,8 @@ internal sealed class ShellViewModel : ObservableObject
         else Household.Hide();
         if (shown == Page.Settings) Settings.Show();
         else Settings.Hide();
+        // Plan AG: the "While you were away" card is on Aero's Insights, Midnight's Dashboard and Classic's Now.
+        if (shown is Page.Insights or Page.Dashboard or Page.Now) Now.Away?.Show();
+        else Now.Away?.Hide();
     }
 }

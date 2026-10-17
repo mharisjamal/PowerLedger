@@ -105,7 +105,9 @@ public partial class App : Application
         var sleep = new SleepSettings();
         byte[] Pdf(ReportData data) => ReportDocument.Generate(data, version, DateTimeOffset.Now, culture);
 
-        _now = new NowViewModel(_link, history, threads, TimeProvider.System, zone, culture, preferences.Co2KgPerKwh, ServiceStarter.Start);
+        // Plan AG: the apps that kept the PC busy the last time nobody was at it, read on this PC and never shared.
+        var away = new AwayViewModel(history, threads, TimeProvider.System, zone, culture);
+        _now = new NowViewModel(_link, history, threads, TimeProvider.System, zone, culture, preferences.Co2KgPerKwh, ServiceStarter.Start, away);
         var saver = new FileSaver();   // one Save as dialog for the Report's exports and History's Save CSV
         _breakdown = new BreakdownViewModel(_link, history, threads, TimeProvider.System, zone, culture, saver, apps: history);
         _report = new ReportViewModel(
@@ -151,7 +153,8 @@ public partial class App : Application
         // Aero look design §4: Insights over the PC's own history, with Settings' CO₂ per kWh as it stands at each read.
         var prefs = _preferences;
         var insights = new InsightsViewModel(
-            new Insights(history, () => prefs.Current.Co2KgPerKwh, GridFactors.WindowsRegion(), IdleSetup.Reader(_database)), threads, TimeProvider.System, zone, culture);
+            new Insights(history, () => prefs.Current.Co2KgPerKwh, GridFactors.WindowsRegion(), IdleSetup.Reader(_database)), threads, TimeProvider.System, zone, culture,
+            away);
         // Plan AE: energy and cost by app, read on this PC and never shared, sent or synced.
         var apps = new AppsViewModel(history, threads, TimeProvider.System, zone, culture);
         _shell = new ShellViewModel(_now, _breakdown, _report, _household, _settings, _wizard, version, _updates, _dashboard, insights, apps);

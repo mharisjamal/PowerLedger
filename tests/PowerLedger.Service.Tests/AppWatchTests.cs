@@ -43,6 +43,19 @@ public sealed class AppWatchTests : IDisposable
     private Dictionary<string, AppHourRow> Stored(DateTimeOffset hour)
         => new AppHoursRepository(_database.Db).ReadHour(hour).ToDictionary(row => row.Key);
 
+    /// <summary>Five-second ticks, the loop's unwatched pace, from <paramref name="from"/> at <paramref name="cpuW"/>; the
+    /// last one's end.</summary>
+    private static DateTimeOffset Fives(AppWatch watch, DateTimeOffset from, int ticks, double cpuW, bool away, double gapSeconds = 60)
+    {
+        var at = from;
+        for (var i = 0; i < ticks; i++)
+        {
+            at = at.AddSeconds(5);
+            watch.Observe(Reading(at, cpuW, delta: 5), Sample(at, delta: 5), gapSeconds, away);
+        }
+        return at;
+    }
+
     private const string Me = "S-1-5-21-1-2-3-1001";
     private const string Someone = "S-1-5-21-1-2-3-1002";
     private const string Notepad = @"c:\program files\notepad++\notepad++.exe";
@@ -487,6 +500,68 @@ public sealed class AppWatchTests : IDisposable
         rows[Chrome].CpuWh.ShouldBe(9, 1e-12);
         rows[Chrome].AwayWh.ShouldBe(9 * 9 / 15.0, 1e-12);
         rows[@"d:\games\game.exe"].AwayWh.ShouldBe(6 * 9 / 15.0, 1e-12);
+    }
+
+    /// <summary>Plan AG: once someone is back, the time away just over is kept, with what each app was given of it and how
+    /// long it kept the PC busy then; Windows' own among them, idle and closed programs not.</summary>
+    [Fact]
+    public void Once_someone_is_back_the_time_away_is_kept_with_the_apps_that_kept_the_pc_busy()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        var left = Fives(watch, Nine, 6, cpuW: 36, away: false);    // half a minute there
+        var back = Fives(watch, left, 180, cpuW: 36, away: true);   // fifteen minutes away at 36 W: 9 Wh
+        Fives(watch, back, 1, cpuW: 36, away: false);
+        new AppHoursRepository(_database.Db).ReadAway().ShouldBeNull();   // kept with the next write
+        watch.Write();
+
+        var away = new AppHoursRepository(_database.Db).ReadAway().ShouldNotBeNull();
+        (away.From, away.To).ShouldBe((left, back));
+        away.Apps.Select(app => (app.Key, app.Name)).ShouldBe(
+            [(Chrome, "Name of chrome"), (Calculator, "Name of CalculatorApp"), (AppKeys.Windows, "Windows"), (Notepad, "Name of notepad++")]);
+        away.Apps.Select(app => app.Wh).ShouldBe([5.4, 1.8, 0.9, 0.9], 1e-9);
+        away.Apps.Select(app => app.BusySeconds).ShouldBe([900.0, 900, 900, 900]);
+        (away.Apps[0].User, away.Apps[0].Path, away.Apps[3].User).ShouldBe((AppUsers.Of(Me), ChromePath, AppUsers.Of(Someone)));
+    }
+
+    /// <summary>An app drawing under a watt above rest while nobody was there is given its energy but kept nothing busy;
+    /// a sleep with nobody there leaves the time away open.</summary>
+    [Fact]
+    public void An_app_under_a_watt_kept_nothing_busy_and_a_sleep_leaves_the_time_away_open()
+    {
+        _processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: ChromePath), 990, 990);
+        _processes.Add(new FakeProcesses.Fake(300, "quiet.exe", path: @"D:\quiet.exe"), 10, 10);
+        using var watch = Watch();
+        watch.Start();
+        var asleep = Fives(watch, Nine, 90, cpuW: 50, away: true);  // quiet.exe draws 0.5 W
+        var woke = Fives(watch, asleep.AddHours(1), 1, cpuW: 50, away: true, gapSeconds: 0);   // the tick across a sleep
+        var back = Fives(watch, woke, 90, cpuW: 50, away: true);
+        Fives(watch, back, 1, cpuW: 50, away: false);
+        watch.Write();
+        var away = new AppHoursRepository(_database.Db).ReadAway().ShouldNotBeNull();
+        (away.From, away.To).ShouldBe((Nine, back));
+        away.Apps.Single(app => app.Key == @"d:\quiet.exe").BusySeconds.ShouldBe(0);
+        away.Apps.Single(app => app.Key == Chrome).BusySeconds.ShouldBe(900);
+    }
+
+    [Fact]
+    public void A_short_time_away_is_not_kept_and_one_under_way_ends_with_the_service()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        var back = Fives(watch, Nine, 60, cpuW: 36, away: true);    // five minutes
+        Fives(watch, back, 1, cpuW: 36, away: false);
+        watch.Write();
+        new AppHoursRepository(_database.Db).ReadAway().ShouldBeNull();
+
+        var end = Fives(watch, Nine.AddHours(1), 150, cpuW: 36, away: true);
+        watch.EndAway();
+        watch.Write();
+        var away = new AppHoursRepository(_database.Db).ReadAway().ShouldNotBeNull();
+        (away.From, away.To).ShouldBe((Nine.AddHours(1), end));
+        away.Apps[0].Wh.ShouldBe(150 * 5 * 36 / 3600.0 * 0.6, 1e-9);
     }
 
     [Theory]

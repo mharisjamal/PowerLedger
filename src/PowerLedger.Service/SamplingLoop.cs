@@ -474,6 +474,20 @@ internal sealed class SamplingLoop : BackgroundService
         _foldFrom = null;
     }
 
+    /// <summary>The service is stopping: a time away under way ends here, to be kept with the write that follows (Plan AG).
+    /// A failure costs only the time away.</summary>
+    private void EndAway()
+    {
+        try
+        {
+            _apps?.EndAway();
+        }
+        catch (Exception error)
+        {
+            _log.LogWarning(error, "The time away could not be ended");
+        }
+    }
+
     /// <summary>The busiest apps of a look taken since the last frame, for the next one (Plan AG); null with none, or when
     /// apps aren't worked out. A failure costs the frame its apps and never the frame.</summary>
     private IReadOnlyList<LiveApp>? TakeLiveApps()
@@ -619,6 +633,7 @@ internal sealed class SamplingLoop : BackgroundService
         var now = _clock.GetUtcNow();
         try
         {
+            EndAway();
             if (!_suspended) WriteAndFold(Rollups.Floor(now, Minute) + Minute);
             _calibration.Save(now);
             _sessions.End(now, _environment.SystemShuttingDown() ? SessionReason.Shutdown : SessionReason.ServiceStop);

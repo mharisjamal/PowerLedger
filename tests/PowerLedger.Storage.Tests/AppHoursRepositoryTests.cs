@@ -84,6 +84,25 @@ public class AppHoursRepositoryTests
         repo.ReadHour(Hour.AddHours(1)).Select(r => r.AwayWh).ShouldBe([0.0, 0.0]);
     }
 
+    /// <summary>Plan AG: the last time away is kept whole, and a later one takes its place.</summary>
+    [Fact]
+    public void The_last_time_away_round_trips_and_a_later_one_takes_its_place()
+    {
+        using var t = new TestDatabase();
+        var repo = new AppHoursRepository(t.Db);
+        repo.ReadAway().ShouldBeNull();
+        var first = new AwayTime(Hour, Hour.AddMinutes(45), [new AwayApp(Chrome.Key, "Google Chrome", Chrome.Path, 2.5, 1800, User: 7), new AwayApp(AppKeys.Windows, "Windows", null, 1, 60)]);
+        repo.SaveAway(first);
+        var back = repo.ReadAway().ShouldNotBeNull();
+        (back.From, back.To).ShouldBe((first.From, first.To));
+        back.Apps.ShouldBe(first.Apps);
+
+        var later = new AwayTime(Hour.AddHours(5), Hour.AddHours(6), []);
+        repo.SaveAway(later);
+        var again = repo.ReadAway().ShouldNotBeNull();
+        (again.From, again.Apps.Count).ShouldBe((later.From, 0));
+    }
+
     [Fact]
     public void Retention_purges_hours_older_than_400_days_and_keeps_the_rest()
     {

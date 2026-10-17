@@ -70,7 +70,10 @@ internal sealed class AppWatch(
     private readonly Dictionary<(int User, string Key), Given> _given = [];
     private readonly Stack<Given> _spare = new();
     private readonly List<Given> _ranked = [];
+    private readonly AwayStretch _away = new();
     private IReadOnlyList<Contracts.LiveApp>? _busiest;
+    private AwayTime? _awayToKeep;
+    private bool _back;
     private ProcessorTimes _processors;
     private GraphicsWork? _graphics;
     private bool _looked;
@@ -98,6 +101,15 @@ internal sealed class AppWatch(
         var busiest = _busiest;
         _busiest = null;
         return busiest;
+    }
+
+    /// <summary>The service is stopping (Plan AG): a time away under way ends here, its pool split first, and is kept with
+    /// the write that follows when it was long enough.</summary>
+    public void EndAway()
+    {
+        if (_pools.Count > 0) Settle();
+        if (_away.IsOpen) _awayToKeep = _away.Close(Name) ?? _awayToKeep;
+        _back = false;
     }
 
     /// <summary>
@@ -144,6 +156,12 @@ internal sealed class AppWatch(
             {
                 pool.AwayWorking += working;
                 pool.AwayCard += gpuWh - idleGpu;
+                pool.AwaySeconds += seconds;
+                _away.Away(reading.Timestamp, seconds);
+            }
+            else if (_away.IsOpen)
+            {
+                _back = true;                                       // the time away ends once its last pool is split
             }
             _pooledSeconds += seconds;
             Front(hour, seconds);
@@ -153,8 +171,8 @@ internal sealed class AppWatch(
     }
 
     /// <summary>Writes every hour that changed since it was last written, each whole, after a look settles the pool, and
-    /// forgets those before the hour the ticks are in once written. Throws what storage throws; what failed is written next
-    /// time.</summary>
+    /// forgets those before the hour the ticks are in once written; and the time away that ended since, when there is one
+    /// (Plan AG). Throws what storage throws; what failed is written next time.</summary>
     public void Write()
     {
         if (_pools.Count > 0) Settle();
@@ -167,6 +185,11 @@ internal sealed class AppWatch(
         foreach (var (start, hour) in _hours)
         {
             if (start != _hourNow && !hour.Changed) _hours.Remove(start);
+        }
+        if (_awayToKeep is { } away)
+        {
+            repository.SaveAway(away);
+            _awayToKeep = null;
         }
     }
 
@@ -190,9 +213,11 @@ internal sealed class AppWatch(
         var (card, graphics) = Engines(engineWork);
         var excess = looked ? Excess(work) : null;
         if (looked && _poolQuiet) LearnQuiet(work);
+        double awaySeconds = 0;
         foreach (var pool in _pools)
         {
             var hour = pool.Hour;
+            awaySeconds += pool.AwaySeconds;
             if (!looked)
             {
                 Share(pool, AppKeys.Other, pool.Working, pool.Card);
@@ -240,6 +265,7 @@ internal sealed class AppWatch(
             }
         }
         Rank(looked);
+        TallyAway(awaySeconds);
         _pools.Clear();
         _pooledSeconds = 0;
         _poolQuiet = true;
@@ -250,14 +276,26 @@ internal sealed class AppWatch(
     private void Give(Tracked process, Pool pool, double cpuWh, double gpuWh)
     {
         var app = TotalsOf(process, pool.Hour);
+        var away = pool.Away(cpuWh, gpuWh);
         app.CpuWh += cpuWh;
         app.GpuWh += gpuWh;
-        app.AwayWh += pool.Away(cpuWh, gpuWh);
-        if (cpuWh != 0 || gpuWh != 0) GivenTo(app).Wh += cpuWh + gpuWh;
+        app.AwayWh += away;
+        if (cpuWh == 0 && gpuWh == 0) return;
+        var given = GivenTo(app);
+        given.Wh += cpuWh + gpuWh;
+        given.AwayWh += away;
     }
 
-    /// <summary>A special key's share of a pool, its away share with it.</summary>
-    private static void Share(Pool pool, string key, double cpuWh, double gpuWh) => Add(pool.Hour, key, cpuWh, gpuWh, pool.Away(cpuWh, gpuWh));
+    /// <summary>A special key's share of a pool, its away share with it. Windows' own is given in the look as an app's is, so a
+    /// time away can name it; it is never one of the look's busiest apps.</summary>
+    private void Share(Pool pool, string key, double cpuWh, double gpuWh)
+    {
+        var away = pool.Away(cpuWh, gpuWh);
+        if (Add(pool.Hour, key, cpuWh, gpuWh, away) is not { } app || key != AppKeys.Windows) return;
+        var given = GivenTo(app);
+        given.Wh += cpuWh + gpuWh;
+        given.AwayWh += away;
+    }
 
     /// <summary>What <paramref name="app"/>'s app has been given since the last look that split a pool, made the first time
     /// it is given anything or holds the window in front; the app's totals of the newest hour stand for it.</summary>
@@ -267,6 +305,7 @@ internal sealed class AppWatch(
         {
             given = _spare.Count > 0 ? _spare.Pop() : new Given();
             given.Wh = 0;
+            given.AwayWh = 0;
             given.Front = false;
             _given[(app.User, app.Key)] = given;
         }
@@ -275,9 +314,29 @@ internal sealed class AppWatch(
     }
 
     /// <summary>
-    /// The look's busiest apps (<see cref="TakeLive"/>), by what each was given over the pooled ticks, and the given figures
-    /// set aside for the next look. An app whose key is too long for the pipe is left out (<see cref="LongestKey"/>); a look
-    /// that could not split by app names none.
+    /// The time away the look's pools belong to (Plan AG): each app, and Windows' own, given what it was given of the look's
+    /// <paramref name="awaySeconds"/> with nobody at the PC; then, once someone is back, the time away ends with the pools
+    /// that ran up to it, to be kept with the next write.
+    /// </summary>
+    private void TallyAway(double awaySeconds)
+    {
+        if (awaySeconds > 0 && _away.IsOpen)
+        {
+            foreach (var given in _given.Values)
+            {
+                if (given.AwayWh > 0 && (!AppKeys.IsSpecial(given.App.Key) || given.App.Key == AppKeys.Windows)) _away.Give(given.App, given.AwayWh, awaySeconds);
+            }
+        }
+        foreach (var given in _given.Values) _spare.Push(given);
+        _given.Clear();
+        if (!_back) return;
+        _back = false;
+        _awayToKeep = _away.Close(Name) ?? _awayToKeep;
+    }
+
+    /// <summary>
+    /// The look's busiest apps (<see cref="TakeLive"/>), by what each was given over the pooled ticks. An app whose key is
+    /// too long for the pipe is left out (<see cref="LongestKey"/>); a look that could not split by app names none.
     /// </summary>
     private void Rank(bool looked)
     {
@@ -300,8 +359,6 @@ internal sealed class AppWatch(
             }
         }
         _busiest = busiest;
-        foreach (var given in _given.Values) _spare.Push(given);
-        _given.Clear();
     }
 
     /// <summary>
@@ -518,14 +575,16 @@ internal sealed class AppWatch(
         static bool Quiet(double? load) => load is not { } l || (double.IsFinite(l) && l < RestingWatts.QuietLoad);
     }
 
-    /// <summary>Energy to a special key's totals for the hour, <paramref name="awayWh"/> of it given while nobody was at the PC.</summary>
-    private static void Add(AppHour hour, string key, double cpuWh, double gpuWh, double awayWh)
+    /// <summary>Energy to a special key's totals for the hour, <paramref name="awayWh"/> of it given while nobody was at the
+    /// PC; the totals, or null when there was nothing to add.</summary>
+    private static AppTotals? Add(AppHour hour, string key, double cpuWh, double gpuWh, double awayWh)
     {
-        if (cpuWh <= 0 && gpuWh <= 0) return;
+        if (cpuWh <= 0 && gpuWh <= 0) return null;
         var app = hour.For(key, null);
         app.CpuWh += cpuWh;
         app.GpuWh += gpuWh;
         app.AwayWh += awayWh;
+        return app;
     }
 
     /// <summary>The hour a tick counts in, by its timestamp as the hour rows have it, read back from storage the first time
@@ -589,6 +648,7 @@ internal sealed class AppWatch(
         public double Seconds;
         public double AwayWorking;
         public double AwayCard;
+        public double AwaySeconds;
 
         /// <summary>The part of a share of the pool drawn while nobody was at the PC: of a share of the processor's working
         /// energy, the pool's own part of it, and so for the cards'. A look splits the pool by the work of its whole time, so
@@ -615,6 +675,7 @@ internal sealed class AppWatch(
     {
         public AppTotals App = null!;
         public double Wh;
+        public double AwayWh;
         public bool Front;
     }
 

@@ -95,4 +95,11 @@ public sealed class AppHoursRepository(SqliteDatabase db)
         tx.Commit();
         return deleted;
     }
+
+    /// <summary>Keeps the last time away (Plan AG) in the settings table, in place of the one before. It names apps as the
+    /// rows do, so it is as local as they are.</summary>
+    public void SaveAway(AwayTime away) => new SettingsRepository(db).Set(AwayTime.SettingsKey, AwayRecord.Write(away));
+
+    /// <summary>The last time away kept; null before there was one, or when it cannot be read.</summary>
+    public AwayTime? ReadAway() => AwayRecord.Parse(new SettingsRepository(db).Get(AwayTime.SettingsKey));
 }

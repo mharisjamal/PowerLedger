@@ -50,6 +50,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="18" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- Bill forecast -->
@@ -140,8 +141,53 @@
                 </StackPanel>
             </aero:GlassPanel>
 
+            <!-- While you were away (Plan AG): the apps that kept the PC busy the last time nobody was at it, each with its
+                 icon, how long and how much, as Unusual use lists its hours; the rows are the panel's content, never glass. -->
+            <aero:GlassPanel x:Name="AwayPanel" Grid.Row="4" Grid.ColumnSpan="3" Padding="20,18" Margin="0,0,0,18" AutomationProperties.Name="While you were away"
+                             Visibility="{Binding Away.Card.Shows, Converter={StaticResource VisibleWhen}, FallbackValue=Collapsed}">
+                <StackPanel DataContext="{Binding Away.Card}">
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Style="{StaticResource TitleWell}">
+                            <aero:Icon Data="{StaticResource A.I.History}" Size="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Grid.Column="1" Text="While you were away" Style="{StaticResource A.PanelTitle}" />
+                        <TextBlock x:Name="AwayWhen" Grid.Column="2" Text="{Binding When}" Style="{StaticResource A.Label}" TextAlignment="Right"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" Margin="16,0,0,0" />
+                    </Grid>
+                    <TextBlock x:Name="AwayEmpty" Text="{Binding Empty}" Style="{StaticResource A.Text.Body}" TextWrapping="Wrap"
+                               Visibility="{Binding Empty, Converter={StaticResource VisibleWhenText}}" />
+                    <ItemsControl x:Name="AwayRows" ItemsSource="{Binding Rows}" Focusable="False" AutomationProperties.Name="Apps that kept your PC busy">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource A.Table.Row}" AutomationProperties.Name="{Binding Spoken}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="40" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <app:AppIcon Width="28" Height="28" HorizontalAlignment="Left" VerticalAlignment="Center" Path="{Binding Path}" Glyph="{Binding Glyph}"
+                                                     Tile="{DynamicResource A.B.Well2}" Foreground="{DynamicResource A.B.Text2}" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource A.Text.Body}" FontWeight="Medium" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                                            <TextBlock Text="{Binding Busy}" Style="{StaticResource A.Text.Small}" Foreground="{DynamicResource A.B.Text2}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{Binding Energy}" Style="{StaticResource A.Text.Number}" FontWeight="Medium" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </aero:GlassPanel>
+
             <!-- Habits -->
-            <aero:GlassPanel x:Name="HabitsPanel" Grid.Row="4" Grid.ColumnSpan="3" Padding="20,18" AutomationProperties.Name="Habits">
+            <aero:GlassPanel x:Name="HabitsPanel" Grid.Row="5" Grid.ColumnSpan="3" Padding="20,18" AutomationProperties.Name="Habits">
                 <StackPanel DataContext="{Binding Habits}">
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                         <Border Style="{StaticResource TitleWell}">

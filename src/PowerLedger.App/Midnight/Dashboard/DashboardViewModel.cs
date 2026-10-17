@@ -117,6 +117,9 @@ internal sealed class DashboardViewModel : ObservableObject, IDisposable
     /// <summary>The live reading, as the Now page has it.</summary>
     public LivePanel Live => _now.Live;
 
+    /// <summary>The "While you were away" card (Plan AG), as the Now page has it; Midnight's Dashboard shows it.</summary>
+    public AwayViewModel? Away => _now.Away;
+
     public TodayLedger Today => _now.Today;
 
     public MonthLedger Month => _now.Month;

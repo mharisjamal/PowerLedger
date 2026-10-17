@@ -335,4 +335,59 @@ public class AppQueriesTests
     public void A_database_the_reader_cannot_open_throws_as_the_report_does()
         => Should.Throw<SqliteException>(() => new AppQueries(new SqliteDatabase(System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"missing-{Guid.NewGuid():N}.db"), readOnly: true))
             .Read(H0, H0.AddHours(1)));
+
+    /// <summary>Plan AG: the last time away as the service kept it, read-only, each person seeing their own apps and the
+    /// machine's by name and everyone else's as one line, Other users, given the most energy and kept busy the longest of
+    /// theirs; before there was one, none.</summary>
+    [Fact]
+    public void The_last_time_away_names_the_viewers_apps_and_pools_everyone_elses()
+    {
+        using var t = new TestDatabase();
+        new AppQueries(t.Db, viewer: 7).LastAway().ShouldBeNull();
+        var away = new AwayTime(H0, H0.AddMinutes(130),
+        [
+            new AwayApp("pkg:MSTeams_8wekyb3d8bbwe", "MSTeams", null, 40, 7800, User: 7),
+            new AwayApp(@"c:\users\alice\secret.exe", "Alice's secret", @"C:\Users\alice\secret.exe", 6, 600, User: 8),
+            new AwayApp(AppKeys.Windows, "Windows", null, 5, 1200),
+            new AwayApp(@"c:\users\bob\b.exe", "Bob's", null, 4, 900, User: 9),
+        ]);
+        new AppHoursRepository(t.Db).SaveAway(away);
+        using var reader = new SqliteDatabase(t.Path, readOnly: true);
+
+        var mine = new AppQueries(reader, viewer: 7).LastAway().ShouldNotBeNull();
+        (mine.From, mine.To).ShouldBe((H0, H0.AddMinutes(130)));
+        mine.Apps.ShouldBe(
+        [
+            away.Apps[0],
+            new AwayApp(AppQueries.OtherUsersKey, "Other users", null, 10, 900),
+            away.Apps[2],
+        ]);
+        new AppQueries(reader, viewer: 8).LastAway().ShouldNotBeNull().Apps.Select(app => app.Name).ShouldContain("Alice's secret");
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("""{"from":"2026-09-08T14:00:00+00:00","to":"2026-09-08T12:00:00+00:00","apps":[]}""")]
+    [InlineData("null")]
+    public void A_time_away_that_cannot_be_read_reads_as_none(string text)
+    {
+        using var t = new TestDatabase();
+        new SettingsRepository(t.Db).Set(AwayTime.SettingsKey, text);
+        new AppQueries(t.Db, viewer: 7).LastAway().ShouldBeNull();
+    }
+
+    /// <summary>A figure that is no number, or an app with no key, is left out; the rest of the time away stands.</summary>
+    [Fact]
+    public void An_app_in_the_time_away_that_cannot_be_read_is_left_out()
+    {
+        using var t = new TestDatabase();
+        new SettingsRepository(t.Db).Set(AwayTime.SettingsKey, """
+            {"from":"2026-09-08T12:00:00+00:00","to":"2026-09-08T14:00:00+00:00","apps":[
+              {"key":"a","name":"A","wh":-1,"busySeconds":60,"user":0},
+              {"key":"","name":"B","wh":1,"busySeconds":60,"user":0},
+              {"key":"c","name":"C","wh":2,"busySeconds":-5,"user":0},
+              {"key":"d","name":"D","wh":3,"busySeconds":60,"user":0}]}
+            """);
+        new AppQueries(t.Db, viewer: 7).LastAway().ShouldNotBeNull().Apps.Select(app => app.Key).ShouldBe(["d"]);
+    }
 }
