@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Text.RegularExpressions;
 using PowerLedger.Contracts;
 
@@ -153,7 +152,7 @@ internal sealed class WindowsPowerMeters : IPowerMeters
     {
         try
         {
-            return PerformanceCounterCategory.Exists(Category) ? new PerformanceCounterCategory(Category).GetInstanceNames() : [];
+            return PdhQuery.Instances($@"\{Category}(*)\Power") ?? [];
         }
         catch (Exception error) when (error is InvalidOperationException or UnauthorizedAccessException or Win32Exception)
         {

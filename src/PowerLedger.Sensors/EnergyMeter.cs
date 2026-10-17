@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 
 namespace PowerLedger.Sensors;
 
@@ -91,13 +90,12 @@ public sealed class EnergyMeter : IDisposable
     {
         try
         {
-            if (!PerformanceCounterCategory.Exists(Category))
+            if (PdhQuery.Instances($@"\{Category}(*)\Energy") is not { } instances)
             {
                 Unavailable = NoRails;
                 return;
             }
 
-            var instances = new PerformanceCounterCategory(Category).GetInstanceNames();
             Instances = instances;
             Unavailable = WhyUnavailable(instances);
             if (Unavailable is not null) return;

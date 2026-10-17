@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.ComponentModel;
 using PowerLedger.Core;
 
 namespace PowerLedger.Sensors;
@@ -13,32 +13,37 @@ public sealed record EngineSnapshot(long At, IReadOnlyDictionary<string, long> R
 /// Windows' "GPU Engine" performance counters: how long each process has kept each engine of each graphics adapter busy.
 /// Windows keeps them for every vendor's card, so they give any card's load with no vendor library, and on the
 /// development laptop reading them left the switched-off GeForce switched off. A read walks every process on every
-/// engine, which costs one to two milliseconds of processor time there, so the caller reads them seconds apart.
+/// engine, in a PDH query of its own, so the processes that started since the last read are in it; on the development
+/// laptop that costs about half a millisecond for some 260 engines, and the caller reads them seconds apart.
 /// </summary>
 public sealed class GpuEngines
 {
-    private const string Category = "GPU Engine";
+    /// <summary>A 100 ns timer: its raw value is the engine time used so far, its second value the moment Windows took it.</summary>
+    private const string Counter = @"\GPU Engine(*)\Utilization Percentage";
 
-    /// <summary>A 100 ns timer: its raw value is the engine time used so far, its sample time the moment it was read.</summary>
-    private const string Counter = "Utilization Percentage";
+    /// <summary>True when Windows publishes the counters, as it has since Windows 10 version 1709. Throws a
+    /// <see cref="Win32Exception"/> when Windows will not answer.</summary>
+    public static bool Published
+    {
+        get
+        {
+            using var query = new PdhQuery();
+            return query.TryAdd(Counter) is not null;
+        }
+    }
 
-    private readonly PerformanceCounterCategory _category = new(Category);
-
-    /// <summary>True when Windows publishes the counters, as it has since Windows 10 version 1709.</summary>
-    public static bool Published => PerformanceCounterCategory.Exists(Category);
-
-    /// <summary>One snapshot of every instance. Throws what the performance-counter API throws when Windows will not answer.</summary>
+    /// <summary>One snapshot of every instance. Throws a <see cref="Win32Exception"/> when Windows will not answer.</summary>
     public EngineSnapshot Read()
     {
+        using var query = new PdhQuery();
+        var counter = query.TryAdd(Counter) ?? throw new InvalidOperationException("Windows publishes no GPU engine counters");
+        query.Collect();
         var times = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         long at = 0;
-        if (_category.ReadCategory()[Counter] is { } instances)
+        foreach (var (instance, time, takenAt) in query.RawArray(counter))
         {
-            foreach (InstanceData instance in instances.Values)
-            {
-                times[instance.InstanceName] = instance.RawValue;
-                at = instance.Sample.TimeStamp100nSec;
-            }
+            times[instance] = time;
+            at = takenAt;
         }
         return new EngineSnapshot(at, times);
     }
