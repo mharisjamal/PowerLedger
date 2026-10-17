@@ -13,8 +13,9 @@ namespace PowerLedger.Service.Tests;
 /// </summary>
 public class WindowsEstimatesWorkerTests
 {
-    // 10:20 UTC: the hours before ten are whole and settled; ten o'clock is under way.
-    private static readonly DateTimeOffset Now = new(2026, 10, 17, 10, 20, 0, TimeSpan.Zero);
+    // 11:20 UTC: the hours before ten are settled, Windows having folded them; ten o'clock it may not have folded yet, and
+    // eleven is under way.
+    private static readonly DateTimeOffset Now = new(2026, 10, 17, 11, 20, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset Ten = new(2026, 10, 17, 10, 0, 0, TimeSpan.Zero);
     private const string Me = "S-1-5-21-406668630-4069922469-1198050392-1001";
     private const string ChromeDevice = @"\Device\HarddiskVolume3\Program Files\Google\Chrome\Application\chrome.exe";
@@ -53,15 +54,16 @@ public class WindowsEstimatesWorkerTests
     private static SourceStatus Line(StatusBoard board) => board.Status!.Sources.Single(s => s.Name == WindowsEstimatesWorker.SourceName);
 
     [Fact]
-    public void A_run_lays_the_estimates_over_the_settled_hours_and_leaves_the_hour_under_way_alone()
+    public void A_run_lays_the_estimates_over_the_settled_hours_and_leaves_the_later_ones_alone()
     {
         using var t = new TestDatabase();
         Hour(t, Ten.AddHours(-2), (Chrome, 2), (Claude, 1));
         Hour(t, Ten.AddHours(-1), (Chrome, 2), (Claude, 1));
         Hour(t, Ten, (Chrome, 2));
+        Hour(t, Ten.AddHours(1), (Chrome, 2));
         var windows = new FakeEstimates(
             Record(Ten.AddHours(-1).AddMinutes(15), 1.2),                                  // 8:15 to 9:15: by Chrome's own use, 0.9 then 0.3
-            Record(Ten.AddMinutes(15), 0.8),                                               // 9:15 to 10:15: 0.6 in nine o'clock, the rest under way
+            Record(Ten.AddMinutes(15), 0.8),                                               // 9:15 to 10:15: 0.6 in nine o'clock, the rest at ten
             Record(Ten.AddHours(-1), 0.5, "Claude_2.42304.0.0_x64__pzs8sxrjxfjjc", kind: 2));
         var (worker, board) = Worker(t, windows);
 
@@ -71,7 +73,7 @@ public class WindowsEstimatesWorkerTests
         {
             [(Ten.AddHours(-2), Chrome)] = 0.9, [(Ten.AddHours(-2), Claude)] = 0.5,
             [(Ten.AddHours(-1), Chrome)] = 0.9, [(Ten.AddHours(-1), Claude)] = null,
-            [(Ten, Chrome)] = null,
+            [(Ten, Chrome)] = null, [(Ten.AddHours(1), Chrome)] = null,
         });
         windows.Asked.ShouldBe([(Ten - WindowsEstimatesWorker.Reach, Now)]);
         // 2.3 Wh of Windows' against 5 of PowerLedger's for the same rows: 54% below.

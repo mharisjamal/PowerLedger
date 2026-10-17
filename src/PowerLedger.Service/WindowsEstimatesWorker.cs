@@ -34,8 +34,10 @@ internal sealed class WindowsEstimatesWorker(
     /// <summary>How far back each run writes, settled hours whole.</summary>
     public static readonly TimeSpan Reach = TimeSpan.FromHours(26);
 
-    /// <summary>How long after its end an hour is settled: the service writes an hour a last time a minute or so after it ends.</summary>
-    public static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
+    /// <summary>How long after its end an hour is settled: Windows folds its minutes into a record about once an hour, so an
+    /// hour that ended an hour and a quarter ago is in one, for every app; and the service writes an hour a last time a
+    /// minute or so after it ends.</summary>
+    public static readonly TimeSpan Settle = TimeSpan.FromMinutes(75);
 
     /// <summary>The longest stretch one record is taken to cover, however long Windows says: the first after a long sleep.</summary>
     public static readonly TimeSpan LongestStretch = TimeSpan.FromHours(48);
