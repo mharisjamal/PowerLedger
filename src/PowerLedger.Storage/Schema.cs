@@ -214,4 +214,13 @@ internal static class Schema
             PRIMARY KEY (start_ms, user_id, app_id)
         ) WITHOUT ROWID;
         """;
+
+    /// <summary>V7 (Plan AG): two figures more per app and hour. away_wh is the processor and graphics energy the app was
+    /// given while nobody was at the PC (the user idle, the session locked or the display off), part of cpu_wh + gpu_wh, for
+    /// the "While you were away" card. windows_wh is what Windows' own Energy Estimation Engine gave the app for the hour,
+    /// for the cross-check on the Apps page; null where Windows gave nothing.</summary>
+    public const string V7 = """
+        ALTER TABLE app_hours ADD COLUMN away_wh REAL NOT NULL DEFAULT 0;
+        ALTER TABLE app_hours ADD COLUMN windows_wh REAL;
+        """;
 }
