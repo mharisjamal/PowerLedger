@@ -93,7 +93,8 @@ public class AeroCapsuleTests
             var close = Box(buttons[2], window);
             close.Right.ShouldBeLessThan(Box(Named(window, "BellPill"), window).Left, "the window's buttons before the bell");
             close.Left.ShouldBeGreaterThanOrEqualTo(open.Left, "inside the capsule");
-            Named(window, "WindowButtons").Opacity.ShouldBe(1, 0.01);
+            // Reduced motion keeps a short fade (AeroMotion.ReducedFade, 200 ms) where the width jumps: it ends lit.
+            UiHarness.PumpUntil(() => Named(window, "WindowButtons").Opacity >= 0.999, TimeSpan.FromSeconds(10), "the window's buttons' fade");
 
             var left = System.Diagnostics.Stopwatch.StartNew();
             Leave(capsule);
