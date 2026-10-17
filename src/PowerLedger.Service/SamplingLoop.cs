@@ -315,8 +315,9 @@ internal sealed class SamplingLoop : BackgroundService
     /// <summary>
     /// Books the tick's processor and graphics energy to the apps, with the gap threshold the rollups fold its minute with: a
     /// tick the machine woke within is a gap whatever its length (<see cref="Wakes"/>), the wake being the start of a resume
-    /// session as the rollups take it (review item 13), so an hour's apps add up to its hour row. A failure here costs the
-    /// apps that tick and never the reading, which is buffered already.
+    /// session as the rollups take it (review item 13), so an hour's apps add up to its hour row. A tick with nobody at the
+    /// PC, by the idle threshold in force, is booked as away too (Plan AG). A failure here costs the apps that tick and never
+    /// the reading, which is buffered already.
     /// </summary>
     private void ObserveApps(Reading reading, Sample sample)
     {
@@ -324,7 +325,7 @@ internal sealed class SamplingLoop : BackgroundService
         try
         {
             var asleep = _lastWake is { } woke && Wakes.Within(woke, reading);
-            _apps.Observe(reading, sample, asleep ? 0 : GapThreshold);
+            _apps.Observe(reading, sample, asleep ? 0 : GapThreshold, AppWatch.NobodyAt(sample, _settings.IdleThresholdSeconds));
             _appFailures = 0;
         }
         catch (Exception error)
@@ -404,7 +405,7 @@ internal sealed class SamplingLoop : BackgroundService
             ObserveApps(reading, result.Sample);
             // What the time awake since a wake drew from the battery, until the battery is read again to learn the sleep.
             _sleep.Awake(now, reading.OnBattery, spansSleep ? 0 : EnergyIntegrator.Integrate(reading, GapThreshold).BatteryWh);
-            var frame = Frames.From(reading, result.Sample);
+            var frame = Frames.From(reading, result.Sample, TakeLiveApps());
             _feed.Publish(frame);
             OnMinute(now);
             var ticks = Ticks + 1;
@@ -473,13 +474,44 @@ internal sealed class SamplingLoop : BackgroundService
         _foldFrom = null;
     }
 
+    /// <summary>The service is stopping: a time away under way ends here, to be kept with the write that follows (Plan AG).
+    /// A failure costs only the time away.</summary>
+    private void EndAway()
+    {
+        try
+        {
+            _apps?.EndAway();
+        }
+        catch (Exception error)
+        {
+            _log.LogWarning(error, "The time away could not be ended");
+        }
+    }
+
+    /// <summary>The busiest apps of a look taken since the last frame, for the next one (Plan AG); null with none, or when
+    /// apps aren't worked out. A failure costs the frame its apps and never the frame.</summary>
+    private IReadOnlyList<LiveApp>? TakeLiveApps()
+    {
+        try
+        {
+            return _apps?.TakeLive();
+        }
+        catch (Exception error)
+        {
+            _log.LogWarning(error, "The busiest apps could not be named");
+            return null;
+        }
+    }
+
+    /// <summary>The status, with the tick's frame as its last reading. The frame's apps stay off it: they are the live
+    /// feed's, and the status has room for its own lists.</summary>
     private void Publish(TickResult result, ReadingFrame frame, long ticks, IReadOnlyList<MonitorStatus> monitors)
     {
         _board.PublishDiscreteGpu(result.Sample.DGpuPresent);
         _board.Publish(new ServiceStatus(
             Version, _startedAt, ticks, [.. result.Health.Select(Frames.From)], result.SuspectCount, _worker.Abandoned,
-            _calibration.Status(), _facts?.Hash ?? "", _databaseBytes, _buffer.Problem, _environment.DatabaseNotice, frame, monitors,
-            Frames.PowerDevices(result.Sample)));
+            _calibration.Status(), _facts?.Hash ?? "", _databaseBytes, _buffer.Problem, _environment.DatabaseNotice,
+            frame.Apps is null ? frame : frame with { Apps = null }, monitors, Frames.PowerDevices(result.Sample)));
     }
 
     /// <summary>
@@ -601,6 +633,7 @@ internal sealed class SamplingLoop : BackgroundService
         var now = _clock.GetUtcNow();
         try
         {
+            EndAway();
             if (!_suspended) WriteAndFold(Rollups.Floor(now, Minute) + Minute);
             _calibration.Save(now);
             _sessions.End(now, _environment.SystemShuttingDown() ? SessionReason.Shutdown : SessionReason.ServiceStop);

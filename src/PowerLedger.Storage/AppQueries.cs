@@ -148,6 +148,21 @@ public sealed class AppQueries(SqliteDatabase db, int? viewer = null)
         }
     }
 
+    /// <summary>
+    /// The last time nobody was at the PC for a while (Plan AG, <see cref="AwayTime"/>), as the service kept it, for the
+    /// "While you were away" card: the viewer's own apps and the machine's by name, everyone else's as one line, Other users,
+    /// given what they were given together and keeping the PC busy as long as the longest of theirs, most energy first.
+    /// Null before there was one, or when it cannot be read.
+    /// </summary>
+    public AwayTime? LastAway()
+    {
+        if (AwayRecord.Parse(new SettingsRepository(db).Get(AwayTime.SettingsKey)) is not { } away) return null;
+        var shown = away.Apps.Where(app => app.User == AppUsers.Machine || app.User == _viewer).ToList();
+        var others = away.Apps.Where(app => app.User != AppUsers.Machine && app.User != _viewer).ToList();
+        if (others.Count > 0) shown.Add(new AwayApp(OtherUsersKey, "Other users", null, others.Sum(app => app.Wh), others.Max(app => app.BusySeconds)));
+        return away with { Apps = [.. shown.OrderByDescending(app => app.Wh).ThenBy(app => app.Key, StringComparer.Ordinal)] };
+    }
+
     private static bool HasTable(SqliteConnection c)
     {
         using var cmd = c.CreateCommand();

@@ -188,6 +188,40 @@ public class PipeProtocolTests
         back.TotalW.ShouldBe(20);
     }
 
+    /// <summary>Plan AG: a frame carries a look's busiest apps when it has them and says nothing of them without, so a frame
+    /// between looks is as before on the wire; a member a reader doesn't know is read past, as an older App reads the apps.</summary>
+    [Fact]
+    public void A_frame_carries_its_looks_busiest_apps_and_says_nothing_of_them_without_a_look()
+    {
+        Text(Frame()).ShouldNotContain("apps");
+        var frame = Frame() with
+        {
+            Apps = [new LiveApp(@"c:\program files\chrome\chrome.exe", "Google Chrome", @"C:\Program Files\Chrome\chrome.exe", 12.5, true, 42), new LiveApp("pkg:MSTeams_8wekyb3d8bbwe", "MSTeams", null, 3, false)],
+        };
+        var line = PipeProtocol.Serialize(frame);
+        Encoding.UTF8.GetString(line).ShouldContain("""
+            "apps":[{"key":"c:\\program files\\chrome\\chrome.exe","name":"Google Chrome","path":"C:\\Program Files\\Chrome\\chrome.exe","watts":12.5,"front":true,"user":42}
+            """);
+        var back = PipeProtocol.Deserialize(Trim(line)).ShouldBeOfType<ReadingFrame>();
+        back.Apps.ShouldNotBeNull().ShouldBe(frame.Apps!);
+        (back with { Apps = null }).ShouldBe(Frame());
+
+        var newer = JsonNode.Parse(Trim(line))!.AsObject();
+        newer["somethingLater"] = 1;
+        PipeProtocol.Deserialize(Encoding.UTF8.GetBytes(newer.ToJsonString())).ShouldBeOfType<ReadingFrame>().Apps.ShouldNotBeNull().Count.ShouldBe(2);
+    }
+
+    /// <summary>Five apps at the longest key, path and name the service sends, every character escaped, keep a frame under
+    /// the pipe's 64 KB.</summary>
+    [Fact]
+    public void A_frame_naming_five_apps_at_their_longest_stays_under_64_KB()
+    {
+        var longest = new string('é', AppWatch.LongestKey);
+        var app = new LiveApp(longest, new string('é', AppWatch.LongestName), longest, 1234.5678, true, int.MaxValue);
+        var line = PipeProtocol.Serialize(Frame() with { Apps = [.. Enumerable.Repeat(app, ReadingFrame.MostLiveApps)] });
+        line.Length.ShouldBeLessThan(PipeProtocol.MaxMessageBytes / 2 + 4096);
+    }
+
     [Fact]
     public void A_brightness_report_survives_the_wire_under_its_own_kind()
     {

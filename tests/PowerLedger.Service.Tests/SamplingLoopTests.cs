@@ -192,6 +192,95 @@ public class SamplingLoopTests
         loop.Board.Settings.ShouldBe(slower);
     }
 
+    /// <summary>Plan AG: the busiest apps of each look ride in the frame of the tick it was taken on, and the frames between
+    /// looks carry none, which the App takes as the last look's still standing; the status's own frame never carries them.</summary>
+    [Fact]
+    public async Task Each_looks_busiest_apps_ride_in_the_frame_of_its_tick()
+    {
+        using var t = new TestDatabase();
+        var processes = new FakeProcesses();
+        processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: @"C:\Program Files\Chrome\chrome.exe"), 600, 600);
+        processes.Add(new FakeProcesses.Fake(300, "game.exe", path: @"D:\Games\game.exe"), 300, 300);
+        await using var loop = new Harness(t, processes: () => processes, foreground: front =>
+        {
+            front.Clear();
+            front.Add(300);
+        });
+        var frames = loop.Feed.Subscribe();
+        await loop.StartAsync();
+        var apps = new List<IReadOnlyList<LiveApp>?>();
+        for (var i = 0; i < 10; i++)
+        {
+            await loop.Ticks(1);                                    // watched: a tick a second, a look every fifth
+            frames.TryRead(out var frame).ShouldBeTrue();
+            apps.Add(frame!.Apps);
+        }
+        apps.Select(list => list is not null).ShouldBe([false, false, false, false, true, false, false, false, false, true]);
+        var busiest = apps[4].ShouldNotBeNull();
+        busiest.Select(app => (app.Key, app.Front)).ShouldBe([(@"c:\program files\chrome\chrome.exe", false), (@"d:\games\game.exe", true)]);
+        busiest[0].Watts.ShouldBe(2 * busiest[1].Watts, 1e-9);
+        loop.Board.Status.ShouldNotBeNull().Last.ShouldNotBeNull().Apps.ShouldBeNull();
+    }
+
+    /// <summary>Plan AG: ticks with nobody at the PC (the session locked, the display off, or the user idle for the idle
+    /// threshold however busy the PC) book their apps' energy as away too; a user idle under the threshold is still there.</summary>
+    [Fact]
+    public async Task Ticks_with_nobody_at_the_pc_book_their_apps_energy_as_away()
+    {
+        using var t = new TestDatabase();
+        var processes = new FakeProcesses();
+        processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: @"C:\Program Files\Chrome\chrome.exe"), 600, 600);
+        Sample Script(DateTimeOffset ts, double delta)
+        {
+            var sample = Samples.At(ts, delta, cpuW: 8, cpuLoad: 0.4);
+            return (((int)Math.Round((ts - Start).TotalSeconds) - 1) / 10) switch
+            {
+                1 => sample with { SessionLocked = true },
+                2 => sample with { DisplayOn = false },
+                3 => sample with { UserIdleSeconds = 400 },         // the default threshold is 300 s
+                4 => sample with { UserIdleSeconds = 100 },
+                _ => sample,
+            };
+        }
+        await using (var loop = new Harness(t, makeSet: _ => new FakeSensorSet(Script), processes: () => processes))
+        {
+            await loop.StartAsync();
+            await loop.Ticks(60);                                   // ten seconds each: there, locked, dark, away, idle a little, there
+            await loop.StopAsync();
+        }
+        var rows = new AppHoursRepository(t.Db).ReadHour(Start.AddMinutes(-55));
+        var used = rows.Sum(row => row.CpuWh + row.GpuWh);
+        used.ShouldBeGreaterThan(0);
+        rows.Sum(row => row.AwayWh).ShouldBe(used / 2, 1e-9);
+    }
+
+    /// <summary>Plan AG: the time the session was locked is kept as the last time away once it is unlocked, with the next
+    /// minute's write; a time away still under way ends with the service.</summary>
+    [Fact]
+    public async Task The_last_time_away_is_kept_once_someone_is_back_and_when_the_service_stops()
+    {
+        using var t = new TestDatabase();
+        var processes = new FakeProcesses();
+        processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: @"C:\Program Files\Chrome\chrome.exe"), 600, 600);
+        static bool Locked(int second) => second is > 5 and <= 665 or > 720;
+        Sample Script(DateTimeOffset ts, double delta)
+            => Samples.At(ts, delta, cpuW: 8, cpuLoad: 0.4) with { SessionLocked = Locked((int)Math.Round((ts - Start).TotalSeconds)) };
+        var repo = new AppHoursRepository(t.Db);
+        await using (var loop = new Harness(t, makeSet: _ => new FakeSensorSet(Script), processes: () => processes))
+        {
+            await loop.StartAsync();
+            await loop.Ticks(720);                                  // locked for eleven minutes, then back for a minute
+            var away = repo.ReadAway().ShouldNotBeNull();
+            (away.From, away.To).ShouldBe((Start.AddSeconds(5), Start.AddSeconds(665)));
+            var chrome = away.Apps.ShouldHaveSingleItem();
+            (chrome.Key, chrome.BusySeconds).ShouldBe((@"c:\program files\chrome\chrome.exe", 660));
+
+            await loop.Ticks(660);                                  // locked again as the service stops
+            await loop.StopAsync();
+        }
+        repo.ReadAway().ShouldNotBeNull().From.ShouldBe(Start.AddSeconds(720));
+    }
+
     /// <summary>Review item 13: a resume that arrives without its suspend opens no session, so the rollups count the tick
     /// after it as awake; the apps must count it too, the same wake deciding both.</summary>
     [Fact]

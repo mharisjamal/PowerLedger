@@ -119,4 +119,30 @@ public class AppHourTests
             new AppHourRow(AppKeys.Other, "Other apps", null, 0.25, 0.75, 300, 0),
         ], ignoreOrder: true);
     }
+
+    /// <summary>Plan AG: what an app was given while nobody was at the PC goes with its row, adds up in Other apps with the
+    /// rest of their figures, and a stored hour carries on from it.</summary>
+    [Fact]
+    public void Away_energy_goes_with_each_row_adds_up_in_other_apps_and_carries_on_from_a_stored_hour()
+    {
+        var hour = new AppHour(Nine);
+        for (var i = 0; i < AppHour.Busiest + 2; i++)
+        {
+            var app = hour.For(App(i), null);
+            app.CpuWh = 100 - i;
+            app.AwayWh = 0.5 * i;
+        }
+        var windows = hour.For(AppKeys.Windows, null);
+        windows.CpuWh = 3;
+        windows.AwayWh = 1;
+
+        var rows = hour.Rows(Named);
+        rows.Single(r => r.Key == App(3)).AwayWh.ShouldBe(1.5);
+        rows.Single(r => r.Key == AppKeys.Other).AwayWh.ShouldBe(0.5 * AppHour.Busiest + 0.5 * (AppHour.Busiest + 1));
+        rows.Single(r => r.Key == AppKeys.Windows).AwayWh.ShouldBe(1);
+
+        var again = new AppHour(Nine, rows);
+        again.For(App(3), null).AwayWh += 0.25;
+        again.Rows(Named).Single(r => r.Key == App(3)).ShouldBe(new AppHourRow(App(3), $"name of {App(3)}", null, 97, 0, 0, 0, AwayWh: 1.75));
+    }
 }

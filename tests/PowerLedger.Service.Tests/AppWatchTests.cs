@@ -37,11 +37,24 @@ public sealed class AppWatchTests : IDisposable
     }, lookEvery ?? TimeSpan.Zero, AppNames.Inline(_processes.DisplayName));
 
     private void Tick(AppWatch watch, DateTimeOffset at, double cpuW = 3600, double gpuW = 0, GraphicsWork? graphics = null, double? igpuW = null,
-        double load = 0.5, double gapSeconds = 60)
-        => watch.Observe(Reading(at, cpuW, gpuW, load), Sample(at, load, graphics, igpuW), gapSeconds);
+        double load = 0.5, double gapSeconds = 60, bool away = false)
+        => watch.Observe(Reading(at, cpuW, gpuW, load), Sample(at, load, graphics, igpuW), gapSeconds, away);
 
     private Dictionary<string, AppHourRow> Stored(DateTimeOffset hour)
         => new AppHoursRepository(_database.Db).ReadHour(hour).ToDictionary(row => row.Key);
+
+    /// <summary>Five-second ticks, the loop's unwatched pace, from <paramref name="from"/> at <paramref name="cpuW"/>; the
+    /// last one's end.</summary>
+    private static DateTimeOffset Fives(AppWatch watch, DateTimeOffset from, int ticks, double cpuW, bool away, double gapSeconds = 60)
+    {
+        var at = from;
+        for (var i = 0; i < ticks; i++)
+        {
+            at = at.AddSeconds(5);
+            watch.Observe(Reading(at, cpuW, delta: 5), Sample(at, delta: 5), gapSeconds, away);
+        }
+        return at;
+    }
 
     private const string Me = "S-1-5-21-1-2-3-1001";
     private const string Someone = "S-1-5-21-1-2-3-1002";
@@ -358,6 +371,207 @@ public sealed class AppWatchTests : IDisposable
         rows["pkg:MSTeams_8wekyb3d8bbwe"].CpuWh.ShouldBe(0.6, 1e-12);
         rows[@"c:\program files (x86)\microsoft\edgewebview\application\msedgewebview2.exe"].CpuWh.ShouldBe(0.4, 1e-12);
     }
+
+    /// <summary>Plan AG: each look names its busiest apps by their power above rest over the look, most first, with whether
+    /// each held the window in front and who ran it; Windows, idle and closed programs are no app here.</summary>
+    [Fact]
+    public void Each_look_names_its_busiest_apps_by_their_power_above_rest_and_whether_each_was_in_front()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        watch.TakeLive().ShouldBeNull();                            // the first look has no ticks to split
+        _front.Add(300);                                            // my calculator
+        Tick(watch, Nine.AddSeconds(1));                            // a watt-hour in a second: 3600 W to split
+
+        var live = watch.TakeLive().ShouldNotBeNull();
+        live.Select(app => app.Key).ShouldBe([Chrome, Calculator, Notepad]);
+        live.Select(app => app.Watts).ShouldBe([2160, 720, 360], 1e-9);
+        live.Select(app => app.Front).ShouldBe([false, true, false]);
+        live.Select(app => app.User).ShouldBe([AppUsers.Of(Me), AppUsers.Of(Me), AppUsers.Of(Someone)]);
+        (live[0].Name, live[0].Path).ShouldBe(("Name of chrome", ChromePath));
+        watch.TakeLive().ShouldBeNull();                            // taken: no look since
+    }
+
+    [Fact]
+    public void A_look_names_at_most_its_five_busiest_apps()
+    {
+        for (uint i = 0; i < 7; i++) _processes.Add(new FakeProcesses.Fake(600 + i, $"app{i}.exe", path: $@"D:\Apps\app{i}.exe"), 100 * (i + 1), 100 * (i + 1));
+        using var watch = Watch();
+        watch.Start();
+        Tick(watch, Nine.AddSeconds(1));
+        watch.TakeLive().ShouldNotBeNull().Select(app => app.Key)
+            .ShouldBe([@"d:\apps\app6.exe", @"d:\apps\app5.exe", @"d:\apps\app4.exe", @"d:\apps\app3.exe", @"d:\apps\app2.exe"]);
+    }
+
+    /// <summary>At a one-second pace a look comes every fifth tick: its apps' watts are over all five, and an app in front
+    /// for any of them was in front in the look. A write's look names the ticks since.</summary>
+    [Fact]
+    public void At_a_one_second_pace_a_look_names_the_power_over_its_five_ticks()
+    {
+        _processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: ChromePath), 600, 600);
+        using var watch = Watch(AppWatch.LookEvery);
+        watch.Start();
+        for (var s = 1; s <= 4; s++)
+        {
+            if (s == 2) _front.Add(200);
+            if (s == 3) _front.Clear();
+            Tick(watch, Nine.AddSeconds(s), cpuW: 3600 * s);
+            watch.TakeLive().ShouldBeNull();
+        }
+        Tick(watch, Nine.AddSeconds(5), cpuW: 3600 * 5);
+        var live = watch.TakeLive().ShouldNotBeNull().ShouldHaveSingleItem();
+        (live.Key, live.Front).ShouldBe((Chrome, true));
+        live.Watts.ShouldBe(3600 * 15 / 5.0, 1e-9);                 // 1 + 2 + 3 + 4 + 5 Wh over five seconds
+
+        Tick(watch, Nine.AddSeconds(6), cpuW: 7200);
+        watch.TakeLive().ShouldBeNull();
+        watch.Write();
+        watch.TakeLive().ShouldNotBeNull().ShouldHaveSingleItem().Watts.ShouldBe(7200, 1e-9);
+    }
+
+    [Fact]
+    public void A_look_windows_will_not_give_names_no_apps_and_one_with_nothing_working_names_none()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        _processes.Failing = true;
+        Tick(watch, Nine.AddSeconds(1));
+        watch.TakeLive().ShouldNotBeNull().ShouldBeEmpty();
+
+        _processes.Failing = false;
+        Tick(watch, Nine.AddSeconds(2));
+        foreach (var process in _processes.Processes) process.CyclesPerRead = 0;
+        Tick(watch, Nine.AddSeconds(3), cpuW: 0);
+        watch.TakeLive().ShouldNotBeNull().ShouldBeEmpty();
+    }
+
+    /// <summary>A frame must stay under the pipe's 64 KB whatever the paths: an app whose key is too long to name is left out
+    /// of the look's list, a path too long goes without, and a long name is cut short. Its energy is booked all the same.</summary>
+    [Fact]
+    public void A_look_leaves_out_what_would_not_fit_on_the_pipe_and_books_it_all_the_same()
+    {
+        var deep = @"D:\" + string.Join('\\', Enumerable.Repeat("folder", 80)) + @"\deep.exe";
+        _processes.Add(new FakeProcesses.Fake(200, "deep.exe", path: deep), 600, 600);
+        _processes.Add(new FakeProcesses.Fake(300, "game.exe", path: @"D:\Games\game.exe"), 300, 300);
+        using var watch = Watch();
+        watch.Start();
+        Tick(watch, Nine.AddSeconds(1));
+        watch.TakeLive().ShouldNotBeNull().Select(app => app.Key).ShouldBe([@"d:\games\game.exe"]);
+        watch.Write();
+        Stored(Nine)[deep.ToLowerInvariant()].CpuWh.ShouldBe(2 / 3.0, 1e-12);
+    }
+
+    /// <summary>Plan AG: what each app is given while nobody is at the PC also counts as away, idle's resting part tick by
+    /// tick among them, so an hour's away figures add up to the processor and graphics energy of its away ticks.</summary>
+    [Fact]
+    public void What_each_app_is_given_while_nobody_is_at_the_pc_also_counts_as_away()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        for (var s = 1; s <= 120; s++) Tick(watch, Nine.AddSeconds(s), cpuW: 2, load: 0.01, away: s > 60);   // a resting draw to learn
+        watch.Write();
+        var quiet = Stored(Nine);
+        quiet.Values.Sum(row => row.AwayWh).ShouldBe(60 * 2 / 3600.0, 1e-12);
+
+        Tick(watch, Nine.AddSeconds(121), cpuW: 3600, gpuW: 1800, away: true);
+        Tick(watch, Nine.AddSeconds(122), cpuW: 3600, gpuW: 1800);
+        watch.Write();
+        var rows = Stored(Nine);
+        var chrome = rows[Chrome];
+        (chrome.AwayWh - quiet[Chrome].AwayWh).ShouldBe((chrome.CpuWh + chrome.GpuWh - quiet[Chrome].CpuWh - quiet[Chrome].GpuWh) / 2, 1e-12);
+        (rows[AppKeys.Idle].AwayWh - quiet[AppKeys.Idle].AwayWh).ShouldBe(2 / 3600.0, 1e-12);
+        rows.Values.Sum(row => row.AwayWh).ShouldBe((60 * 2 / 3600.0) + 1.5, 1e-12);   // the away tick's watt-hour and a half
+    }
+
+    /// <summary>Ticks pooled for one look give each app the share of its energy the pool drew while nobody was there.</summary>
+    [Fact]
+    public void Ticks_pooled_for_one_look_give_each_app_the_away_share_of_its_energy()
+    {
+        _processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: ChromePath), 600, 600);
+        _processes.Add(new FakeProcesses.Fake(300, "game.exe", path: @"D:\Games\game.exe"), 400, 400);
+        using var watch = Watch(AppWatch.LookEvery);
+        watch.Start();
+        for (var s = 1; s <= 5; s++) Tick(watch, Nine.AddSeconds(s), cpuW: 3600 * s, away: s >= 4);   // 9 of the 15 Wh away
+        watch.Write();
+        var rows = Stored(Nine);
+        rows[Chrome].CpuWh.ShouldBe(9, 1e-12);
+        rows[Chrome].AwayWh.ShouldBe(9 * 9 / 15.0, 1e-12);
+        rows[@"d:\games\game.exe"].AwayWh.ShouldBe(6 * 9 / 15.0, 1e-12);
+    }
+
+    /// <summary>Plan AG: once someone is back, the time away just over is kept, with what each app was given of it and how
+    /// long it kept the PC busy then; Windows' own among them, idle and closed programs not.</summary>
+    [Fact]
+    public void Once_someone_is_back_the_time_away_is_kept_with_the_apps_that_kept_the_pc_busy()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        var left = Fives(watch, Nine, 6, cpuW: 36, away: false);    // half a minute there
+        var back = Fives(watch, left, 180, cpuW: 36, away: true);   // fifteen minutes away at 36 W: 9 Wh
+        Fives(watch, back, 1, cpuW: 36, away: false);
+        new AppHoursRepository(_database.Db).ReadAway().ShouldBeNull();   // kept with the next write
+        watch.Write();
+
+        var away = new AppHoursRepository(_database.Db).ReadAway().ShouldNotBeNull();
+        (away.From, away.To).ShouldBe((left, back));
+        away.Apps.Select(app => (app.Key, app.Name)).ShouldBe(
+            [(Chrome, "Name of chrome"), (Calculator, "Name of CalculatorApp"), (AppKeys.Windows, "Windows"), (Notepad, "Name of notepad++")]);
+        away.Apps.Select(app => app.Wh).ShouldBe([5.4, 1.8, 0.9, 0.9], 1e-9);
+        away.Apps.Select(app => app.BusySeconds).ShouldBe([900.0, 900, 900, 900]);
+        (away.Apps[0].User, away.Apps[0].Path, away.Apps[3].User).ShouldBe((AppUsers.Of(Me), ChromePath, AppUsers.Of(Someone)));
+    }
+
+    /// <summary>An app drawing under a watt above rest while nobody was there is given its energy but kept nothing busy;
+    /// a sleep with nobody there leaves the time away open.</summary>
+    [Fact]
+    public void An_app_under_a_watt_kept_nothing_busy_and_a_sleep_leaves_the_time_away_open()
+    {
+        _processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: ChromePath), 990, 990);
+        _processes.Add(new FakeProcesses.Fake(300, "quiet.exe", path: @"D:\quiet.exe"), 10, 10);
+        using var watch = Watch();
+        watch.Start();
+        var asleep = Fives(watch, Nine, 90, cpuW: 50, away: true);  // quiet.exe draws 0.5 W
+        var woke = Fives(watch, asleep.AddHours(1), 1, cpuW: 50, away: true, gapSeconds: 0);   // the tick across a sleep
+        var back = Fives(watch, woke, 90, cpuW: 50, away: true);
+        Fives(watch, back, 1, cpuW: 50, away: false);
+        watch.Write();
+        var away = new AppHoursRepository(_database.Db).ReadAway().ShouldNotBeNull();
+        (away.From, away.To).ShouldBe((Nine, back));
+        away.Apps.Single(app => app.Key == @"d:\quiet.exe").BusySeconds.ShouldBe(0);
+        away.Apps.Single(app => app.Key == Chrome).BusySeconds.ShouldBe(900);
+    }
+
+    [Fact]
+    public void A_short_time_away_is_not_kept_and_one_under_way_ends_with_the_service()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        var back = Fives(watch, Nine, 60, cpuW: 36, away: true);    // five minutes
+        Fives(watch, back, 1, cpuW: 36, away: false);
+        watch.Write();
+        new AppHoursRepository(_database.Db).ReadAway().ShouldBeNull();
+
+        var end = Fives(watch, Nine.AddHours(1), 150, cpuW: 36, away: true);
+        watch.EndAway();
+        watch.Write();
+        var away = new AppHoursRepository(_database.Db).ReadAway().ShouldNotBeNull();
+        (away.From, away.To).ShouldBe((Nine.AddHours(1), end));
+        away.Apps[0].Wh.ShouldBe(150 * 5 * 36 / 3600.0 * 0.6, 1e-9);
+    }
+
+    [Theory]
+    [InlineData(false, true, 0, false)]
+    [InlineData(true, true, 0, true)]                               // the session locked
+    [InlineData(false, false, 0, true)]                             // the display off
+    [InlineData(false, true, 300, true)]                            // no input for the idle threshold, however busy the PC
+    [InlineData(false, true, 299, false)]
+    public void Nobody_is_at_the_pc_while_the_session_is_locked_the_display_off_or_the_user_idle_past_the_threshold(bool locked, bool displayOn, double idle, bool away)
+        => AppWatch.NobodyAt(Sample(Nine) with { SessionLocked = locked, DisplayOn = displayOn, UserIdleSeconds = idle }, 300).ShouldBe(away);
 
     [Fact]
     public void A_process_is_opened_once_for_its_image_however_long_it_runs()

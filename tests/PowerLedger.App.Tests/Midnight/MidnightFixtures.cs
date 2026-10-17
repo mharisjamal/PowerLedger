@@ -116,15 +116,18 @@ internal static class MidnightFixtures
     /// <summary>The Now screen as RenderingTests draws it: on battery with two external monitors, a minute of readings, today's history.</summary>
     public static NowViewModel NowScreen() => NowScreen(out _);
 
+    /// <summary>The Now screen with the "While you were away" card <paramref name="away"/> (Plan AG).</summary>
+    public static NowViewModel NowScreen(AwayViewModel away) => NowScreen(out _, away);
+
     /// <summary>The Now screen, and the <paramref name="link"/> it reads, for a test that pushes another reading.</summary>
-    public static NowViewModel NowScreen(out FakeLink link)
+    public static NowViewModel NowScreen(out FakeLink link, AwayViewModel? away = null)
     {
         link = new FakeLink { Status = Statuses.WithMonitors(Statuses.Dell, Statuses.Portable) };
         var ownPlug = Statuses.Dell.WattsNow;
         var monitors = ownPlug + Statuses.Portable.WattsNow;
         var history = new FakeHistory();
         var model = new NowViewModel(link, history, UiThreads.Inline, new FakeTimeProvider(Now), TimeZoneInfo.Utc, English,
-            co2KgPerKwh: 0.38, startService: () => { });
+            co2KgPerKwh: 0.38, startService: () => { }, away: away);
         link.Connect(true);
         history.Snapshot = Snapshots.Typical(Now, DaySeries(new DateTimeOffset(Now.Date, TimeSpan.Zero)));
         model.RefreshHistory();

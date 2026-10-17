@@ -827,6 +827,17 @@
                         <aero:GlassSwitch IsChecked="{Binding ReadMonitorBrightness}" AutomationProperties.Name="Read monitors' brightness" />
                         <TextBlock Style="{StaticResource SwitchText}" Text="Read monitors' brightness and whether they're on (read-only)" />
                     </StackPanel>
+                    <!-- Plan AG: the background alerts, off until switched on; the apps told not to, with a way back. -->
+                    <StackPanel Style="{StaticResource Row}">
+                        <TextBlock Style="{StaticResource Label}" Text="Alerts" />
+                        <aero:GlassSwitch x:Name="AlertsSwitch" IsChecked="{Binding BackgroundAlerts}" AutomationProperties.Name="Tell me when an app uses power in the background" />
+                        <TextBlock Style="{StaticResource SwitchText}" Text="Tell me when an app uses power in the background" />
+                    </StackPanel>
+                    <WrapPanel Margin="212,0,0,6" Visibility="{Binding QuietAppsNote, Converter={StaticResource VisibleWhenText}}">
+                        <TextBlock x:Name="QuietApps" Style="{StaticResource Note}" Margin="0,0,12,6" VerticalAlignment="Center" MaxWidth="360" Text="{Binding QuietAppsNote}" />
+                        <Button Style="{StaticResource A.OutlineBtn}" Height="30" Content="Tell me about them again" Command="{Binding HearAllApps}"
+                                AutomationProperties.Name="Tell me about these apps again" />
+                    </WrapPanel>
                     <TextBlock Style="{StaticResource Said}" Text="{Binding AppMessage}" Visibility="{Binding AppMessage, Converter={StaticResource VisibleWhenText}}" />
                     <StackPanel Style="{StaticResource Row}">
                         <TextBlock Style="{StaticResource Label}" Text="Updates" />

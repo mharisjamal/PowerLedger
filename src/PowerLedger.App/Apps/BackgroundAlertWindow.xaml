@@ -1,0 +1,30 @@
+<Window x:Class="PowerLedger.App.BackgroundAlertWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PowerLedger" Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize" ShowInTaskbar="True" Topmost="True"
+        Background="{DynamicResource Brush.Panel}" Foreground="{DynamicResource Brush.Ink}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
+
+    <!-- Plan AG: what a background alert's notification opens, the household prompts' shape: the words above, the two
+         answers in a row of their own that stays in view however short the screen. -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+            <StackPanel Margin="28,24,28,8">
+                <TextBlock x:Name="Heading" Style="{StaticResource Text.Body}" FontSize="16" TextWrapping="Wrap" Text="{Binding Heading}" />
+                <TextBlock x:Name="What" Style="{StaticResource Text.Secondary}" Margin="0,10,0,0" TextWrapping="Wrap" Text="{Binding Text}" />
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="1" Margin="28,4,28,20">
+            <UniformGrid Rows="1" Columns="2">
+                <Button Style="{StaticResource Quiet}" Content="Not for this app" Command="{Binding NotForThisApp}" Margin="0,0,6,0" HorizontalContentAlignment="Center" />
+                <Button x:Name="SeeAppsButton" Style="{StaticResource Quiet}" Content="See apps" Command="{Binding SeeApps}" Margin="6,0,0,0" HorizontalContentAlignment="Center"
+                        IsDefault="True" />
+            </UniformGrid>
+        </StackPanel>
+    </Grid>
+</Window>

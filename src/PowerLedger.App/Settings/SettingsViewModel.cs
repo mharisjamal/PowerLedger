@@ -253,6 +253,37 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>"Tell me when an app uses power in the background" (Plan AG): off by default; applies from the next look.</summary>
+    public bool BackgroundAlerts
+    {
+        get => _ui.Current.BackgroundAlerts;
+        set
+        {
+            if (value == _ui.Current.BackgroundAlerts) return;
+            AppMessage = _ui.SetBackgroundAlerts(value);
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>The apps the alerts no longer tell of: "Not for Microsoft Teams and Steam"; null with none.</summary>
+    public string? QuietAppsNote => _ui.Current.QuietApps is { Count: > 0 } quiet ? "Not for " + Joined(quiet.Select(app => app.Name).ToList()) : null;
+
+    /// <summary>"Tell me about them again": every app is told of again.</summary>
+    public ICommand HearAllApps => _hearAllApps ??= new RelayCommand(() =>
+    {
+        AppMessage = _ui.HearAllApps();
+        OnPropertyChanged(nameof(QuietAppsNote));
+    });
+
+    private ICommand? _hearAllApps;
+
+    /// <summary>An alert's window quieted an app: the note says so at once.</summary>
+    internal void RefreshQuietApps() => OnPropertyChanged(nameof(QuietAppsNote));
+
+    /// <summary>"A", "A and B", "A, B and C".</summary>
+    private static string Joined(IReadOnlyList<string> names)
+        => names.Count == 1 ? names[0] : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[^1];
+
     /// <summary>Why a preference didn't stick, or null.</summary>
     public string? AppMessage { get => _appMessage; private set => SetProperty(ref _appMessage, value); }
 
@@ -292,6 +323,7 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         _threads.Background(() => _ = ReadAllAsync(refill: true));
         Aero?.Check();   // 0.10.7: where the Aero request stands, each time Settings shows
         _timer ??= _clock.CreateTimer(_ => _ = ReadStatusAsync(), null, StatusEvery, StatusEvery);
+        OnPropertyChanged(nameof(QuietAppsNote));   // Plan AG: an alert's window may have quieted an app since
     }
 
     public void Hide()

@@ -48,14 +48,26 @@
                  apart (the pill's gap, the watts and the unit included). -->
             <aero:GlassPanel x:Name="Glass" Style="{StaticResource A.Glass.Capsule}" Padding="18,0,22,0" HasShadow="False"
                              AutomationProperties.Name="No reading">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <!-- The live dot, still: a breathing ring would redraw the window all the time. -->
-                    <aero:PulseDot Size="10" Breathes="False" VerticalAlignment="Center" Margin="0,0,14,0" />
-                    <aero:RollingNumber x:Name="Number" DigitSize="26" DigitWeight="SemiBold" VerticalAlignment="Center" />
-                    <TextBlock x:Name="Unit" Text="W" FontSize="16" FontWeight="Medium" Foreground="{DynamicResource A.B.Text2}" Margin="14,0,0,0" VerticalAlignment="Center" />
-                    <TextBlock x:Name="NoReading" Text="No reading" FontSize="{DynamicResource A.T.Body}" Foreground="{DynamicResource A.B.Text2}" VerticalAlignment="Center"
-                               Visibility="Collapsed" />
-                    <aero:Sparkline x:Name="Spark" Width="90" Height="26" Margin="14,0,0,0" VerticalAlignment="Center" Stroke="{DynamicResource A.B.AccentHigh}" />
+                <StackPanel VerticalAlignment="Center">
+                    <StackPanel x:Name="Row" Orientation="Horizontal">
+                        <!-- The row's glide as the line under it comes or goes: it starts where it was and settles where it is. -->
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="RowShift" />
+                        </StackPanel.RenderTransform>
+                        <!-- The live dot, still: a breathing ring would redraw the window all the time. -->
+                        <aero:PulseDot Size="10" Breathes="False" VerticalAlignment="Center" Margin="0,0,14,0" />
+                        <aero:RollingNumber x:Name="Number" DigitSize="26" DigitWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBlock x:Name="Unit" Text="W" FontSize="16" FontWeight="Medium" Foreground="{DynamicResource A.B.Text2}" Margin="14,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="NoReading" Text="No reading" FontSize="{DynamicResource A.T.Body}" Foreground="{DynamicResource A.B.Text2}" VerticalAlignment="Center"
+                                   Visibility="Collapsed" />
+                        <aero:Sparkline x:Name="Spark" Width="90" Height="26" Margin="14,0,0,0" VerticalAlignment="Center" Stroke="{DynamicResource A.B.AccentHigh}" />
+                    </StackPanel>
+                    <!-- Plan AG: the app or two busiest right now, under the watts, lined up with them: as wide as the row makes
+                         the pill and no wider, so the pill keeps its size; the line comes in with a fade and changes in place. -->
+                    <aero:TakesNoWidth x:Name="AppsLine" Margin="24,0,0,0" Visibility="Collapsed">
+                        <TextBlock x:Name="TopApps" FontSize="{DynamicResource A.T.Tiny}" Foreground="{DynamicResource A.B.Text2}" TextTrimming="CharacterEllipsis"
+                                   Margin="0,-3,0,0" />
+                    </aero:TakesNoWidth>
                 </StackPanel>
             </aero:GlassPanel>
         </Grid>

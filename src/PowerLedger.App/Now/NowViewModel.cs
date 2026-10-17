@@ -64,9 +64,19 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
     private bool _isSensorless;
     private bool _isCollecting = true;
 
+    /// <summary>A look's apps older than this are no longer the apps right now (Plan AG): looks come every five seconds.</summary>
+    public static readonly TimeSpan LiveAppsLast = TimeSpan.FromSeconds(30);
+
+    private readonly int _viewer;
+    private IReadOnlyList<LiveApp> _liveApps = [];
+    private DateTimeOffset? _liveAppsAt;
+
+    /// <param name="away">The "While you were away" card (Plan AG), which Classic's Now shows and Midnight's Dashboard and
+    /// Aero's Insights show through it; none leaves it out.</param>
+    /// <param name="viewer">Whose apps <see cref="LiveApps"/> names (Core's AppUsers): the account the App runs as when left out.</param>
     public NowViewModel(
         IServiceLink link, IHistory history, UiThreads threads, TimeProvider clock, TimeZoneInfo zone, CultureInfo culture,
-        double co2KgPerKwh, Action startService)
+        double co2KgPerKwh, Action startService, AwayViewModel? away = null, int? viewer = null)
     {
         _link = link;
         _history = history;
@@ -75,12 +85,25 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
         _zone = zone;
         _culture = culture;
         _co2KgPerKwh = co2KgPerKwh;
+        _viewer = viewer ?? Viewer();
+        Away = away;
         StartService = new RelayCommand(startService);
         _link.FrameReceived += OnFrame;
         _link.ConnectionChanged += OnConnectionChanged;
     }
 
     public LivePanel Live { get => _live; private set => SetProperty(ref _live, value); }
+
+    /// <summary>The "While you were away" card (Plan AG); null without one.</summary>
+    public AwayViewModel? Away { get; }
+
+    /// <summary>The busiest apps of the service's last look (Plan AG), most watts first: this person's own and the machine's,
+    /// never anyone else's; none once the look is <see cref="LiveAppsLast"/> old, or without the service. Kept whether or
+    /// not a window shows: the overlay and the background alerts follow it.</summary>
+    public IReadOnlyList<LiveApp> LiveApps { get => _liveApps; private set => SetProperty(ref _liveApps, value); }
+
+    /// <summary>A look's apps came, at the look's time, as <see cref="LiveApps"/> now has them (Plan AG); on the UI thread.</summary>
+    public event Action<DateTimeOffset, IReadOnlyList<LiveApp>>? LookArrived;
 
     public TodayLedger Today { get => _today; private set => SetProperty(ref _today, value); }
 
@@ -216,6 +239,8 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
         _window.Clear();
         Live = LivePanel.Waiting;
         Status = StatusLine.Down;
+        _liveAppsAt = null;
+        if (LiveApps.Count > 0) LiveApps = [];
         OnPropertyChanged(nameof(Last));
         OnPropertyChanged(nameof(TrayTooltip));
     });
@@ -238,8 +263,33 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
         _livePeak = Math.Max(_livePeak, double.IsFinite(frame.TotalW) ? frame.TotalW : 0);
         _window.Add(frame.Timestamp, frame.TotalW);
         _last = frame;
+        TakeLiveApps(frame);
         ShowLive();
         OnPropertyChanged(nameof(Last));
+    }
+
+    /// <summary>A look's apps (Plan AG), this person's own and the machine's; without a look, the last one's until it is
+    /// <see cref="LiveAppsLast"/> old.</summary>
+    private void TakeLiveApps(ReadingFrame frame)
+    {
+        if (frame.Apps is { } apps)
+        {
+            _liveAppsAt = frame.Timestamp;
+            LiveApps = [.. apps.Where(app => app.User == Core.AppUsers.Machine || app.User == _viewer)];
+            LookArrived?.Invoke(frame.Timestamp, LiveApps);
+            return;
+        }
+        if (_liveAppsAt is not { } at || frame.Timestamp - at <= LiveAppsLast) return;
+        _liveAppsAt = null;
+        LiveApps = [];
+    }
+
+    /// <summary>The account the App runs as, as the Apps page tags apps; the machine's where there is none to ask.</summary>
+    private static int Viewer()
+    {
+        if (!OperatingSystem.IsWindows()) return Core.AppUsers.Machine;
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return Core.AppUsers.Of(identity.User?.Value);
     }
 
     /// <summary>The live panel while a window shows; unwatched, only the tray's text.</summary>

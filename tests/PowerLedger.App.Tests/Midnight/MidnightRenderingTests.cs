@@ -55,8 +55,9 @@ public class MidnightRenderingTests
                     UiHarness.Find<TextBlock>(energy, text => text.Name == "Note")!.Text.ShouldBe("since 30 July, 0.31 kWh a day on average");
                     UiHarness.Find<TextBlock>(energy, text => text.Name == "Note")!.IsVisible.ShouldBeTrue();
                     UiHarness.Find<Button>(energy, button => AutomationProperties.GetName(button) == "Period, Since start")!.IsVisible.ShouldBeTrue();
-                    // 0.8.1, after the reference: two framed sections, the KPIs and the chart in one and the table in the other, flat.
-                    UiTree.Descendants<Border>(view).Count(border => border.Style == window.Resources["M.Card"]).ShouldBe(2, "the overview and the table");
+                    // 0.8.1, after the reference: two framed sections, the KPIs and the chart in one and the table in the other, flat;
+                    // Plan AG's While you were away a third, with a card to show, which this shell has none of.
+                    UiTree.Descendants<Border>(view).Count(border => border.Style == window.Resources["M.Card"] && border.IsVisible).ShouldBe(2, "the overview and the table");
                     UiTree.Descendants<Border>(view).ShouldAllBe(border => border.Effect == null, "no shadow under a section");
                     UiHarness.Find<TextBlock>(view, text => text.Text == "Energy used").ShouldNotBeNull("a KPI's name in sentence case");
                     UiHarness.Find<TextBlock>(view, text => text.Text == "This month").ShouldNotBeNull("and the time it covers in its tag");

@@ -65,6 +65,20 @@ internal interface IUiSettings
     /// <summary>Stamps <see cref="UiPreferences.FirstRunAt"/> with now when the first run is done but nothing stamped it
     /// yet: an install from before this field existed. Does nothing before the first run finishes, or once stamped.</summary>
     string? EnsureFirstRunAt();
+
+    /// <summary>Whether the App tells of an app using power in the background (Plan AG).</summary>
+    string? SetBackgroundAlerts(bool enabled);
+
+    /// <summary>"Not for this app" (Plan AG): the app keyed <paramref name="key"/> is never told of again, listed in
+    /// Settings by <paramref name="name"/>; once, however often asked.</summary>
+    string? QuietApp(string key, string name);
+
+    /// <summary>Every app is told of again (Plan AG).</summary>
+    string? HearAllApps();
+
+    /// <summary>Remembers that the app keyed <paramref name="key"/> was told of on <paramref name="day"/> (Plan AG); a new
+    /// day starts the list afresh.</summary>
+    string? AlertShown(DateOnly day, string key);
 }
 
 /// <summary>
@@ -152,6 +166,17 @@ internal sealed class AppPreferences(
 
     public string? EnsureFirstRunAt()
         => Current.FirstRunDone && Current.FirstRunAt is null ? Save(Current with { FirstRunAt = DateTimeOffset.UtcNow }) : null;
+
+    public string? SetBackgroundAlerts(bool enabled) => enabled == Current.BackgroundAlerts ? null : Save(Current with { BackgroundAlerts = enabled });
+
+    public string? QuietApp(string key, string name)
+        => Current.QuietApps.Any(app => app.Key == key) || Current.QuietApps.Count >= UiPreferences.MostQuietApps
+            ? null
+            : Save(Current with { QuietApps = [.. Current.QuietApps, new QuietApp(key, name)] });
+
+    public string? HearAllApps() => Current.QuietApps.Count == 0 ? null : Save(Current with { QuietApps = [] });
+
+    public string? AlertShown(DateOnly day, string key) => Save(Current with { AlertsShown = BackgroundAlerts.Shown(Current.AlertsShown, day, key) });
 
     /// <summary>Spec §9: starting with Windows is on by default. Until the first run is done the App turns it on as it
     /// starts, as the user who runs it (the installer can't: it runs as the elevating account); after that it is left

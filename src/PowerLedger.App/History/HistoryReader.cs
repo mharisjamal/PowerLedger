@@ -30,13 +30,25 @@ internal interface IHistory
 }
 
 /// <summary>The App's read-only view of the service's database (spec §3: the App never writes it).</summary>
-internal sealed class HistoryReader(SqliteDatabase database) : IHistory, IRangeHistory, IMachineHistory, IAppHistory
+internal sealed class HistoryReader(SqliteDatabase database) : IHistory, IRangeHistory, IMachineHistory, IAppHistory, IAwayHistory
 {
     public AppsRange? Apps(DateRange range)
     {
         try
         {
             return new AppQueries(database).Read(range.From, range.To);
+        }
+        catch (SqliteException)
+        {
+            return null;
+        }
+    }
+
+    public AwayTime? LastAway()
+    {
+        try
+        {
+            return new AppQueries(database).LastAway();
         }
         catch (SqliteException)
         {

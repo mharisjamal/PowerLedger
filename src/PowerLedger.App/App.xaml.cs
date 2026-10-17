@@ -48,6 +48,8 @@ public partial class App : Application
     private ITimer? _feedbackRetryTimer;
     private string? _dataFolder;
     private WhatsNewWindow? _whatsNewWindow;
+    private BackgroundAlerts? _alerts;
+    private BackgroundAlertWindow? _alertWindow;
 
     /// <summary>Review finding A4, follow-up: every open Join/Approve/Confirm join/Recovery code prompt, by its
     /// promptId, so a pushed <see cref="NoticeKind.Withdraw"/> can close the one it names and leave any others
@@ -105,7 +107,9 @@ public partial class App : Application
         var sleep = new SleepSettings();
         byte[] Pdf(ReportData data) => ReportDocument.Generate(data, version, DateTimeOffset.Now, culture);
 
-        _now = new NowViewModel(_link, history, threads, TimeProvider.System, zone, culture, preferences.Co2KgPerKwh, ServiceStarter.Start);
+        // Plan AG: the apps that kept the PC busy the last time nobody was at it, read on this PC and never shared.
+        var away = new AwayViewModel(history, threads, TimeProvider.System, zone, culture);
+        _now = new NowViewModel(_link, history, threads, TimeProvider.System, zone, culture, preferences.Co2KgPerKwh, ServiceStarter.Start, away);
         var saver = new FileSaver();   // one Save as dialog for the Report's exports and History's Save CSV
         _breakdown = new BreakdownViewModel(_link, history, threads, TimeProvider.System, zone, culture, saver, apps: history);
         _report = new ReportViewModel(
@@ -151,7 +155,8 @@ public partial class App : Application
         // Aero look design §4: Insights over the PC's own history, with Settings' CO₂ per kWh as it stands at each read.
         var prefs = _preferences;
         var insights = new InsightsViewModel(
-            new Insights(history, () => prefs.Current.Co2KgPerKwh, GridFactors.WindowsRegion(), IdleSetup.Reader(_database)), threads, TimeProvider.System, zone, culture);
+            new Insights(history, () => prefs.Current.Co2KgPerKwh, GridFactors.WindowsRegion(), IdleSetup.Reader(_database)), threads, TimeProvider.System, zone, culture,
+            away);
         // Plan AE: energy and cost by app, read on this PC and never shared, sent or synced.
         var apps = new AppsViewModel(history, threads, TimeProvider.System, zone, culture);
         _shell = new ShellViewModel(_now, _breakdown, _report, _household, _settings, _wizard, version, _updates, _dashboard, insights, apps);
@@ -169,6 +174,10 @@ public partial class App : Application
         _settings.Service.Saved += CountMachineChanged;
         _report.PropertyChanged += OnReportChanged;
         _tray = new TrayIcon(ShowWindow, ExitUi, autostart);
+        // Plan AG: off until Settings turns them on; an app keeping over 10 W out of the front for 10 minutes is told of by
+        // the tray's notification, once a day, and its window offers Not for this app.
+        _alerts = new BackgroundAlerts(_preferences, zone, alert => _tray?.Announce(alert.Title, alert.Text, () => OpenBackgroundAlert(alert)));
+        _now.LookArrived += (at, apps) => _alerts?.Look(at, apps);
         // Aero look design §5: the watts overlay, Aero's only, open while the look is Aero and it is on; the tray offers it in Aero.
         var now = _now;
         _overlay = new Aero.OverlayHost(
@@ -271,6 +280,7 @@ public partial class App : Application
             nameof(SettingsViewModel.Look) => "look",
             nameof(SettingsViewModel.StartWithWindows) => "startWithWindows",
             nameof(SettingsViewModel.ReadMonitorBrightness) => "readMonitorBrightness",
+            nameof(SettingsViewModel.BackgroundAlerts) => "backgroundAlerts",
             _ => null,
         };
         if (name is not null) _usage?.CountSetting(name);
@@ -285,6 +295,30 @@ public partial class App : Application
     {
         if (e.PropertyName == nameof(ReportViewModel.Saved) && _report?.Saved?.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) == true)
             _usage?.CountReportExported();
+    }
+
+    /// <summary>A background alert's notification was selected (Plan AG): its window, with Not for this app and See apps,
+    /// in place of any one still open.</summary>
+    private void OpenBackgroundAlert(BackgroundAlert alert)
+    {
+        if (_exiting || _preferences is null) return;
+        _alertWindow?.Close();
+        var window = new BackgroundAlertWindow(new BackgroundAlertViewModel(alert, _preferences, SeeApps));
+        window.Closed += (_, _) =>
+        {
+            if (_alertWindow == window) _alertWindow = null;
+            _settings?.RefreshQuietApps();
+        };
+        _alertWindow = window;
+        window.Show();
+        window.Activate();
+    }
+
+    /// <summary>The Apps page, in the window: Aero's own, History in Midnight and Breakdown in Classic, which list the apps.</summary>
+    private void SeeApps()
+    {
+        ShowWindow();
+        if (_shell is not null && !_shell.IsSetup) _shell.Page = Page.Apps;
     }
 
     /// <summary>A release's page in the browser, or a page of Windows' Settings (households design §3); with nothing set up to

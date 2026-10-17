@@ -21,6 +21,9 @@ public sealed class AppTotals(string key, string? path, string? name = null, int
 
     public double GpuWh { get; set; }
 
+    /// <summary>The part of <see cref="CpuWh"/> and <see cref="GpuWh"/> given while nobody was at the PC (Plan AG).</summary>
+    public double AwayWh { get; set; }
+
     public double RunSeconds { get; private set; }
 
     public double FrontSeconds { get; private set; }
@@ -45,6 +48,7 @@ public sealed class AppTotals(string key, string? path, string? name = null, int
     {
         CpuWh = row.CpuWh;
         GpuWh = row.GpuWh;
+        AwayWh = row.AwayWh;
         RunSeconds = row.RunSeconds;
         FrontSeconds = row.FrontSeconds;
     }
@@ -114,16 +118,18 @@ public sealed class AppHour
                 .ThenBy(app => app.Key, StringComparer.Ordinal)
                 .ToList();
             rows.AddRange(ranked.Take(Busiest).Select(app => Row(app, app.Name ?? name(app))));
-            double cpu = 0, gpu = 0, run = 0, front = 0;
-            if (_apps.TryGetValue((user, AppKeys.Other), out var other)) (cpu, gpu, run, front) = (other.CpuWh, other.GpuWh, other.RunSeconds, other.FrontSeconds);
+            double cpu = 0, gpu = 0, run = 0, front = 0, away = 0;
+            if (_apps.TryGetValue((user, AppKeys.Other), out var other))
+                (cpu, gpu, run, front, away) = (other.CpuWh, other.GpuWh, other.RunSeconds, other.FrontSeconds, other.AwayWh);
             foreach (var app in ranked.Skip(Busiest))
             {
                 cpu += app.CpuWh;
                 gpu += app.GpuWh;
                 run = Math.Max(run, app.RunSeconds);
                 front += app.FrontSeconds;
+                away += app.AwayWh;
             }
-            if (cpu + gpu + run + front > 0) rows.Add(new AppHourRow(AppKeys.Other, AppKeys.SpecialName(AppKeys.Other)!, null, cpu, gpu, run, front, user));
+            if (cpu + gpu + run + front > 0) rows.Add(new AppHourRow(AppKeys.Other, AppKeys.SpecialName(AppKeys.Other)!, null, cpu, gpu, run, front, user, away));
         }
 
         foreach (var app in _apps.Values)
@@ -137,7 +143,8 @@ public sealed class AppHour
     /// <summary>Who an app's figures belong to: the special keys but Other apps are the machine's, whoever ran them.</summary>
     private static int Owner(int user, string key) => AppKeys.IsSpecial(key) && key != AppKeys.Other ? AppUsers.Machine : user;
 
-    private static AppHourRow Row(AppTotals app, string name) => new(app.Key, name, app.Path, app.CpuWh, app.GpuWh, app.RunSeconds, app.FrontSeconds, app.User);
+    private static AppHourRow Row(AppTotals app, string name)
+        => new(app.Key, name, app.Path, app.CpuWh, app.GpuWh, app.RunSeconds, app.FrontSeconds, app.User, app.AwayWh);
 
     private AppTotals Add(int user, string key, string? path, string? name)
     {
