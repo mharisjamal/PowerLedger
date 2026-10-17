@@ -1,3 +1,5 @@
+using PowerLedger.Contracts;
+using PowerLedger.Core;
 using PowerLedger.Sensors;
 using Shouldly;
 
@@ -127,4 +129,44 @@ public class NvidiaSourceTests
     [Fact]
     public void The_source_is_named_for_the_status_screen()
         => From(1, 1).Name.ShouldBe("nvidia-gpu");
+
+    [Fact]
+    public void A_cards_enforced_limit_rates_it_in_place_of_the_tables_figure()
+    {
+        // The table can only guess a laptop card's rating from its name; the card knows what it is held to.
+        var draft = Read(new GpuReading(true, null, 0.5, LimitWatts: 150), rating: new GpuRating(250, Rough: true));
+        draft.Gpus.ShouldHaveSingleItem().Rating.ShouldBe(new GpuRating(150, Rough: false));
+    }
+
+    [Fact]
+    public void Without_a_limit_the_tables_figure_rates_the_card()
+    {
+        var draft = Read(new GpuReading(true, null, 0.5), rating: new GpuRating(250, Rough: false));
+        draft.Gpus.ShouldHaveSingleItem().Rating.ShouldBe(new GpuRating(250, Rough: false));
+    }
+
+    [Fact]
+    public void A_card_worked_out_from_its_load_comes_to_no_more_than_its_enforced_limit()
+    {
+        // An RTX 4090 its owner holds to 300 W, flat out, with no reading of its own: the table's 450 W would count 150 W the
+        // card cannot draw.
+        var draft = Read(new GpuReading(true, null, 1.0, LimitWatts: 300), rating: new GpuRating(450, Rough: false));
+        var model = new PowerModel(MachineProfile.DefaultDesktop, HardwareFacts.DesktopDefaults, new PowerModelOptions(), new NothingLearned());
+
+        model.Evaluate(draft.ToSample(DateTimeOffset.UnixEpoch, 1)).Components.Gpu.ShouldBe(300, 1e-9);
+    }
+
+    private static SampleDraft Read(GpuReading reading, GpuRating rating)
+    {
+        var source = new NvidiaSource([new NvidiaCard("NVIDIA GeForce RTX 4090", 0x2684, rating, () => reading, static () => false)],
+            present: true, unavailable: null, loadsEveryCard: true);
+        var draft = new SampleDraft();
+        source.Contribute(draft);
+        return draft;
+    }
+
+    private sealed class NothingLearned : IBaselineProvider
+    {
+        public double? GetBaseline(int bucket) => null;
+    }
 }

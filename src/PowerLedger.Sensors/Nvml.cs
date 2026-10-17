@@ -7,7 +7,9 @@ namespace PowerLedger.Sensors;
 /// <param name="PowerWatts">Current draw, or null on a card with no power measurement hardware.</param>
 /// <param name="LoadFraction">Utilisation 0..1, or null when the card declines to answer.</param>
 /// <param name="Exact">True when <paramref name="PowerWatts"/> came from the card's energy counter, exact over the tick.</param>
-public readonly record struct GpuReading(bool Present, double? PowerWatts, double? LoadFraction, bool Exact = false);
+/// <param name="LimitWatts">The power limit the driver holds the card to, where it gives one a discrete card could have; it
+/// rates the card in place of the table's figure, and bounds <paramref name="PowerWatts"/> (see <see cref="NvmlPower"/>).</param>
+public readonly record struct GpuReading(bool Present, double? PowerWatts, double? LoadFraction, bool Exact = false, double? LimitWatts = null);
 
 /// <summary>One NVIDIA GPU as NVML describes it.</summary>
 /// <param name="Name">"Quadro 6000" from an older driver, "NVIDIA GeForce RTX 4070" from a newer one; empty when NVML
@@ -120,6 +122,8 @@ public sealed class Nvml : IDisposable
             gpuPercent = utilisation.Gpu;
             return result;
         }
+
+        public int EnforcedPowerLimit(out uint milliwatts) => nvmlDeviceGetEnforcedPowerLimit(handle, out milliwatts);
     }
 
     public void Dispose()
@@ -228,4 +232,5 @@ public sealed class Nvml : IDisposable
     [DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint milliwatts);
     [DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static extern int nvmlDeviceGetTotalEnergyConsumption(IntPtr device, out ulong millijoules);
     [DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out Utilisation utilisation);
+    [DllImport("nvml.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] private static extern int nvmlDeviceGetEnforcedPowerLimit(IntPtr device, out uint milliwatts);
 }

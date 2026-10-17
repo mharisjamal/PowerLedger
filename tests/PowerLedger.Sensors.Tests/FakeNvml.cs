@@ -30,9 +30,20 @@ internal sealed class FakeNvmlDevice : INvmlDevice
 
     public int LoadResult { get; set; } = Success;
 
+    /// <summary>The limit nvmlDeviceGetEnforcedPowerLimit gives, in milliwatts.</summary>
+    public uint LimitMilliwatts { get; set; }
+
+    /// <summary>Not supported unless a test says otherwise, as on the many cards with no power management.</summary>
+    public int LimitResult { get; set; } = NotSupported;
+
+    /// <summary>Thrown by the limit call when set, as a driver too old to have it throws EntryPointNotFoundException.</summary>
+    public Exception? LimitThrows { get; set; }
+
     public int EnergyCalls { get; private set; }
 
     public int PowerCalls { get; private set; }
+
+    public int LimitCalls { get; private set; }
 
     public int TotalEnergy(out ulong millijoules)
     {
@@ -53,6 +64,14 @@ internal sealed class FakeNvmlDevice : INvmlDevice
     {
         gpuPercent = LoadPercent;
         return LoadResult;
+    }
+
+    public int EnforcedPowerLimit(out uint milliwatts)
+    {
+        LimitCalls++;
+        if (LimitThrows is { } error) throw error;
+        milliwatts = LimitMilliwatts;
+        return LimitResult;
     }
 }
 

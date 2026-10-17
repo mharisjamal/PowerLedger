@@ -220,4 +220,148 @@ public class NvmlPowerTests
         draft.Gpus[1].Watts.ShouldNotBeNull().ShouldBe(120.0, 1e-9);
         draft.DGpuW.ShouldNotBeNull().ShouldBe(420.0, 1e-9);
     }
+
+    /// <summary>A card NVML gives an enforced power limit for, 175 W unless the test says otherwise.</summary>
+    private static (FakeNvmlDevice Device, FakeClock Clock, NvmlPower Power) Limited(uint limitMilliwatts = 175_000)
+    {
+        var (device, clock, power) = Card();
+        device.LimitResult = FakeNvmlDevice.Success;
+        device.LimitMilliwatts = limitMilliwatts;
+        return (device, clock, power);
+    }
+
+    [Fact]
+    public void A_cards_enforced_power_limit_comes_with_its_reading()
+    {
+        var (_, _, power) = Limited(limitMilliwatts: 165_000);
+        power.Read().LimitWatts.ShouldBe(165.0);
+    }
+
+    [Fact]
+    public void A_reading_far_over_the_cards_own_limit_is_no_reading_and_its_load_still_counts()
+    {
+        // A 2026 report has an RTX 5000 Ada laptop GPU reading 588 to 593 W while suspended: under the 700 W any card may
+        // read, and three times its own limit.
+        var (device, _, power) = Limited();
+        device.EnergyResult = FakeNvmlDevice.NotSupported;
+        device.PowerMilliwatts = 590_000;
+
+        var reading = power.Read();
+        reading.PowerWatts.ShouldBeNull();
+        reading.Exact.ShouldBeFalse();
+        reading.LoadFraction.ShouldBe(0.4);
+        reading.LimitWatts.ShouldBe(175.0);
+    }
+
+    [Fact]
+    public void A_reading_a_little_over_the_limit_is_overshoot_the_driver_allows_and_is_kept()
+    {
+        // The driver holds the card to its limit over time, not within every interval a reading covers.
+        var (device, _, power) = Limited();
+        device.EnergyResult = FakeNvmlDevice.NotSupported;
+
+        device.PowerMilliwatts = (uint)(175_000 * NvmlPower.CeilingMargin);
+        power.Read().PowerWatts.ShouldBe(175 * NvmlPower.CeilingMargin);
+
+        device.PowerMilliwatts += 1000;
+        power.Read().PowerWatts.ShouldBeNull();
+    }
+
+    [Fact]
+    public void An_energy_counter_figure_over_the_ceiling_gives_way_to_the_power_figure_and_the_next_interval_is_exact_again()
+    {
+        var (device, clock, power) = Limited();
+        power.Read();
+
+        clock.Advance(1);
+        device.EnergyMillijoules += 600_000;
+        var reading = power.Read();
+        reading.PowerWatts.ShouldBe(140.0);
+        reading.Exact.ShouldBeFalse();
+
+        clock.Advance(1);
+        device.EnergyMillijoules += 150_000;
+        reading = power.Read();
+        reading.PowerWatts.ShouldNotBeNull().ShouldBe(150.0, 1e-9);
+        reading.Exact.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Both_figures_over_the_ceiling_leave_the_card_to_its_load()
+    {
+        var (device, clock, power) = Limited();
+        device.PowerMilliwatts = 590_000;
+        power.Read();
+
+        clock.Advance(1);
+        device.EnergyMillijoules += 600_000;
+        power.Read().PowerWatts.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(5_001_000u)]            // the development laptop's MX330 answers 5001 W, which is no limit at all
+    [InlineData(4_000u)]                // no discrete card runs on 4 W
+    [InlineData(0u)]
+    public void A_limit_no_card_could_have_is_no_limit_and_bounds_nothing(uint milliwatts)
+    {
+        var (device, _, power) = Limited(limitMilliwatts: milliwatts);
+        device.EnergyResult = FakeNvmlDevice.NotSupported;
+        device.PowerMilliwatts = 300_000;
+
+        var reading = power.Read();
+        reading.LimitWatts.ShouldBeNull();
+        reading.PowerWatts.ShouldBe(300.0);
+    }
+
+    [Fact]
+    public void A_card_that_has_no_limit_to_give_is_not_asked_again()
+    {
+        var (device, clock, power) = Card();
+        power.Read().LimitWatts.ShouldBeNull();
+        clock.Advance(1);
+        power.Read();
+        device.LimitCalls.ShouldBe(1);
+
+        var (old, oldClock, oldPower) = Card();
+        old.LimitThrows = new EntryPointNotFoundException("nvmlDeviceGetEnforcedPowerLimit");
+        oldPower.Read().LimitWatts.ShouldBeNull();
+        oldClock.Advance(1);
+        oldPower.Read();
+        old.LimitCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public void A_limit_the_driver_declined_once_leaves_the_last_one_standing_and_is_asked_again()
+    {
+        var (device, clock, power) = Limited();
+        power.Read().LimitWatts.ShouldBe(175.0);
+
+        device.LimitResult = FakeNvmlDevice.Timeout;
+        device.EnergyResult = FakeNvmlDevice.NotSupported;
+        device.PowerMilliwatts = 590_000;
+        clock.Advance(1);
+        var reading = power.Read();
+        reading.LimitWatts.ShouldBe(175.0);
+        reading.PowerWatts.ShouldBeNull();
+        device.LimitCalls.ShouldBe(2);
+    }
+
+    [Fact]
+    public void A_limit_that_changes_is_followed()
+    {
+        // On battery a laptop's card is held to less, and its owner may lower the limit.
+        var (device, _, power) = Limited();
+        power.Read().LimitWatts.ShouldBe(175.0);
+
+        device.LimitMilliwatts = 60_000;
+        power.Read().LimitWatts.ShouldBe(60.0);
+    }
+
+    [Fact]
+    public void A_lost_gpu_while_its_limit_is_asked_is_a_broken_source()
+    {
+        var (device, _, power) = Limited();
+        device.LimitResult = FakeNvmlDevice.GpuIsLost;
+        Should.Throw<InvalidOperationException>(() => power.Read());
+    }
 }

@@ -4,7 +4,7 @@ namespace PowerLedger.Sensors;
 /// <param name="Name">The card's name as NVML gives it; empty when it did not.</param>
 /// <param name="DeviceId">The PCI device id, so Windows' load counters recognise the card; 0 when unknown.</param>
 /// <param name="Rating">The card's rating from the table, or from its memory when the table does not know it; null when
-/// neither is known, which leaves it to the machine's figure.</param>
+/// neither is known, which leaves it to the machine's figure. A limit NVML gives for the card takes its place.</param>
 /// <param name="Read">Asks NVML for the card's power and load.</param>
 /// <param name="Power">Asks Windows, without waking the card, whether it has switched it on or off, or can't say.</param>
 internal sealed record NvidiaCard(string Name, uint DeviceId, GpuRating? Rating, Func<GpuReading> Read, Func<DevicePower> Power)
@@ -100,7 +100,10 @@ public sealed class NvidiaSource : ISensorSource
         {
             var found = draft.AddGpu(DiscreteGpu.NvidiaVendor, card.DeviceId);
             if (card.Name.Length > 0) found.Name = card.Name;
-            found.Rating = card.Rating;
+
+            // The limit the driver holds the card to rates it better than the table can from its name, and the model's
+            // figure from its load then never passes it (research 8).
+            found.Rating = reading.LimitWatts is { } limit ? new GpuRating(limit, Rough: false) : card.Rating;
             found.Watts = reading.PowerWatts;
             found.Exact = reading.Exact;
             found.Load = reading.LoadFraction;
