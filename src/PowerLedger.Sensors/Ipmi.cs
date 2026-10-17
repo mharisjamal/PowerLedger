@@ -1,5 +1,3 @@
-using System.Management;
-
 namespace PowerLedger.Sensors;
 
 /// <param name="CompletionCode">The IPMI completion code: 0 is success, 0xC1 a command the BMC doesn't know.</param>
@@ -76,33 +74,36 @@ internal static class Dcmi
 internal sealed class WmiBmc : IBmc
 {
     private const string Scope = @"root\wmi";
+    private const string Class = "Microsoft_IPMI";
 
     /// <summary>The BMC's own address on the IPMB, where requests to it go.</summary>
     private const byte BmcAddress = 0x20;
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>The driver's instance, by its path within root\wmi.</summary>
     private readonly string _path;
 
     private WmiBmc(string path) => _path = path;
 
     /// <summary>The machine's BMC, or null where Windows' IPMI driver found none. Throws what WMI throws when it can't say.</summary>
     public static WmiBmc? Find()
-        => Wmi.ReadInstances(Scope, "SELECT * FROM Microsoft_IPMI", rows => rows.Count > 0 && rows[0] is ManagementObject found
-            ? new WmiBmc(found.Path.Path)
+        => Wmi.ReadInstances(Scope, $"SELECT * FROM {Class}", rows => rows.Count > 0 && rows[0]["__RELPATH"] is string path
+            ? new WmiBmc(path)
             : null);
 
     public BmcAnswer Send(byte networkFunction, byte command, byte[] data)
-    {
-        using var ipmi = new ManagementObject(new ManagementScope(Scope), new ManagementPath(_path), null);
-        using var input = ipmi.GetMethodParameters("RequestResponse");
-        input["NetworkFunction"] = networkFunction;
-        input["Lun"] = (byte)0;
-        input["ResponderAddress"] = BmcAddress;
-        input["Command"] = command;
-        input["RequestDataSize"] = (uint)data.Length;
-        input["RequestData"] = data;
-        using var output = ipmi.InvokeMethod("RequestResponse", input, new InvokeMethodOptions(null, Timeout));
-        var code = Convert.ToByte(output["CompletionCode"], System.Globalization.CultureInfo.InvariantCulture);
-        return new BmcAnswer(code, output["ResponseData"] as byte[] ?? []);
-    }
+        => Wmi.Invoke(Scope, Class, _path, "RequestResponse",
+            [
+                ("NetworkFunction", networkFunction),
+                ("Lun", (byte)0),
+                ("ResponderAddress", BmcAddress),
+                ("Command", command),
+                ("RequestDataSize", (uint)data.Length),
+                ("RequestData", data),
+            ],
+            Timeout,
+            output => new BmcAnswer(
+                Convert.ToByte(output["CompletionCode"], System.Globalization.CultureInfo.InvariantCulture),
+                output["ResponseData"] as byte[] ?? []));
 }

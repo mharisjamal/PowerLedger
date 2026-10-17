@@ -184,6 +184,13 @@ quicker, for local builds, and makes a bigger installer. The installer is built 
 Setup 6's 32-bit compiler can't use its 256 MB compression dictionary. `build.ps1` finds Inno Setup 7 in its usual
 folders, then on PATH, or takes the compiler's path as `-Iscc`; it refuses an older compiler, even one first on PATH.
 
+The service is compiled to native code ahead of time (NativeAOT): one program file, with no JIT and no runtime files
+beside it, for a start with no JIT work and a smaller working set. NativeAOT links with Visual Studio's C++ linker, so the machine
+building needs Visual Studio 2022 or later, or its Build Tools, with the "Desktop development with C++" workload, and
+"C++ ARM64 build tools" for the Arm64 build ([prerequisites](https://aka.ms/nativeaot-prerequisites)). Without them,
+`build.ps1 -ServiceJit` builds the service on the JIT as before. The native symbols go to `artifacts\symbols`, not into
+the installer.
+
 ## Test the installer
 
 From an elevated PowerShell:
@@ -195,8 +202,9 @@ pwsh installer\test-installer.ps1
 
 `-TestVariants` also compiles the upgrade the test needs, the next patch version, into `installer\output\test`, with
 fast compression since its size doesn't matter. `test-installer.ps1` installs the real PowerLedger, service and all,
-and checks the files, shortcut and uninstall entry; that the build installed is the one for this PC's architecture and
-carries its own .NET runtime; the service's registration, and its recovery when its process is killed; the data
+and checks the files, shortcut and uninstall entry; that the build installed is the one for this PC's architecture, the
+App with its own .NET runtime and the service as one native program; the service's registration, and its recovery
+when its process is killed; the data
 folder's owner and ACL; that the pipe answers; that an upgrade, run as the App's Restart to update runs it, opens the
 App again; and that an upgrade, an uninstall and a reinstall keep the history. It stops at once if
 `C:\ProgramData\PowerLedger` already exists, so it never touches a real history, and it removes what it created. Its

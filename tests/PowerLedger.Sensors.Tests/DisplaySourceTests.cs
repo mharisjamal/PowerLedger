@@ -1,4 +1,3 @@
-using System.Management;
 using System.Runtime.InteropServices;
 using PowerLedger.Sensors;
 using Shouldly;
@@ -58,7 +57,7 @@ public class DisplaySourceTests
     public void The_last_good_state_survives_a_query_that_throws(string failure)
     {
         var fail = false;
-        Exception Failure() => failure == "query refused" ? new ManagementException("not found") : new COMException("RPC server unavailable");
+        Exception Failure() => failure == "query refused" ? new WmiException(WmiStatus.NotFound, "not found") : new COMException("RPC server unavailable");
         var source = new DisplaySource(
             () => fail ? throw Failure() : new DisplayState(0.7, 1),
             () => true,
@@ -92,12 +91,12 @@ public class DisplaySourceTests
     /// <summary>The display query on a desktop when its monitor classes list the Dell, or when WMI refuses them with
     /// <paramref name="refusal"/>. A refusal that means they have no instances is an answer, one display and no brightness
     /// as when they list the Dell; any other is WMI failing, and throws.</summary>
-    private static DisplayState Query(ManagementStatus? refusal)
-        => refusal is { } status && !Wmi.MeansNoInstances(status) ? throw new ManagementException(status.ToString()) : new DisplayState(null, 1);
+    private static DisplayState Query(WmiStatus? refusal)
+        => refusal is { } status && !Wmi.MeansNoInstances(status) ? throw new WmiException(status, status.ToString()) : new DisplayState(null, 1);
 
     /// <summary>The monitors the inventory finds when the classes list the Dell, or when WMI refuses them with
     /// <paramref name="refusal"/>: none when the refusal means they have no instances, and no answer otherwise.</summary>
-    private static IReadOnlyList<MonitorFacts>? Inventory(ManagementStatus? refusal)
+    private static IReadOnlyList<MonitorFacts>? Inventory(WmiStatus? refusal)
         => refusal is not { } status ? [Dell] : Wmi.MeansNoInstances(status) ? [] : null;
 
     [Fact]
@@ -149,13 +148,13 @@ public class DisplaySourceTests
     }
 
     [Theory]
-    [InlineData(ManagementStatus.NotSupported)]
-    [InlineData(ManagementStatus.InvalidClass)]
-    public void When_the_last_monitor_goes_and_wmi_refuses_its_classes_as_having_no_instances_none_are_handed_on(ManagementStatus refusal)
+    [InlineData(WmiStatus.NotSupported)]
+    [InlineData(WmiStatus.InvalidClass)]
+    public void When_the_last_monitor_goes_and_wmi_refuses_its_classes_as_having_no_instances_none_are_handed_on(WmiStatus refusal)
     {
         // A desktop whose only monitor was unplugged, or switched off and dropped off the cable. WMI refuses every monitor
         // class, the display query's too, rather than list none, and whoever was told of the monitor would go on counting it.
-        ManagementStatus? classes = null;
+        WmiStatus? classes = null;
         var handed = new List<IReadOnlyList<MonitorFacts>>();
         var source = new DisplaySource(() => Query(classes), () => true, refreshEvery: TimeSpan.Zero,
             monitors: () => Inventory(classes), detected: handed.Add);
@@ -170,12 +169,12 @@ public class DisplaySourceTests
     }
 
     [Theory]
-    [InlineData(ManagementStatus.Timedout)]
-    [InlineData(ManagementStatus.AccessDenied)]
-    [InlineData(ManagementStatus.ProviderFailure)]
-    public void When_wmi_refuses_the_monitor_classes_for_any_other_reason_the_monitors_handed_on_before_stay(ManagementStatus refusal)
+    [InlineData(WmiStatus.TimedOut)]
+    [InlineData(WmiStatus.AccessDenied)]
+    [InlineData(WmiStatus.ProviderFailure)]
+    public void When_wmi_refuses_the_monitor_classes_for_any_other_reason_the_monitors_handed_on_before_stay(WmiStatus refusal)
     {
-        ManagementStatus? classes = null;
+        WmiStatus? classes = null;
         var handed = new List<IReadOnlyList<MonitorFacts>>();
         var source = new DisplaySource(() => Query(classes), () => true, refreshEvery: TimeSpan.Zero,
             monitors: () => Inventory(classes), detected: handed.Add);

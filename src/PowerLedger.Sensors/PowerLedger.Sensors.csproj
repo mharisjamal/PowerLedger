@@ -6,11 +6,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="10.0.12" />
-    <PackageReference Include="System.Management" Version="10.0.12" />
-  </ItemGroup>
-
-  <ItemGroup>
     <EmbeddedResource Include="tdp-table.json" />
     <EmbeddedResource Include="..\..\assets\monitors\energy-star-monitors.csv" Link="Monitors\energy-star-monitors.csv"
                       LogicalName="PowerLedger.Sensors.Monitors.energy-star-monitors.csv" />
@@ -23,8 +18,11 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <!-- AMD's libraries hand out tables of function pointers, which are called through function pointers. -->
+    <!-- AMD's libraries hand out tables of function pointers, which are called through function pointers, and WMI's and
+         DXGI's COM interfaces are called through their vtables. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The service is compiled ahead of time (Plan AG), so this assembly is held to that by the analysers. -->
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
 </Project>

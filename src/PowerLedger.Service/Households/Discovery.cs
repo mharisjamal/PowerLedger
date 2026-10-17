@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using PowerLedger.Contracts;
@@ -161,11 +162,23 @@ internal sealed class Announcer : IDisposable
 /// <see cref="Changed"/>; changing a network's category in Settings changes no address, so the worker also asks again every
 /// minute (plan 0.9).
 /// </summary>
-internal sealed class WindowsNetworkCategory : INetworkCategory, IDisposable
+internal sealed unsafe class WindowsNetworkCategory : INetworkCategory, IDisposable
 {
     private static readonly Guid NetworkListManagerClass = new("DCB00C01-570F-4A9B-8D69-199FDBA5723B");
+    private static readonly Guid NetworkListManagerInterface = new("DCB00000-570F-4A9B-8D69-199FDBA5723B");
     private const int ConnectedNetworks = 1;
     private const int Public = 0, Private = 1;
+
+    /// <summary>CLSCTX_SERVER and COINIT_MULTITHREADED.</summary>
+    private const int AnyServer = 0x15;
+    private const int MultiThreaded = 0;
+
+    /// <summary>The vtable slots netlistmgr.h declares, after IUnknown's three and IDispatch's four: INetworkListManager's
+    /// GetNetworks, IEnumNetworks' Next (after its get__NewEnum) and INetwork's GetCategory.</summary>
+    private const int GetNetworksSlot = 7;
+    private const int NextSlot = 8;
+    private const int GetCategorySlot = 18;
+    private const int ReleaseSlot = 2;
 
     private readonly ILogger _log;
 
@@ -194,31 +207,35 @@ internal sealed class WindowsNetworkCategory : INetworkCategory, IDisposable
         NetworkChange.NetworkAvailabilityChanged -= OnAvailabilityChanged;
     }
 
+    /// <summary>Each connected network's category, through the Network List Manager's interfaces called by their vtables:
+    /// the service is compiled ahead of time (Plan AG), which has no built-in COM. Asked in COM's multithreaded apartment,
+    /// joined for the call and left after it.</summary>
     private List<int> Categories()
     {
         var categories = new List<int>();
-        object? manager = null;
+        var joined = CoInitializeEx(IntPtr.Zero, MultiThreaded) >= 0;
+        IntPtr manager = IntPtr.Zero, networks = IntPtr.Zero;
         try
         {
-            manager = Activator.CreateInstance(Type.GetTypeFromCLSID(NetworkListManagerClass, throwOnError: true)!);
-            var networks = ((INetworkListManager)manager!).GetNetworks(ConnectedNetworks);
-            try
+            var classId = NetworkListManagerClass;
+            var interfaceId = NetworkListManagerInterface;
+            Check(CoCreateInstance(&classId, IntPtr.Zero, AnyServer, &interfaceId, &manager));
+            Check(((delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr*, int>)Slot(manager, GetNetworksSlot))(manager, ConnectedNetworks, &networks));
+            while (true)
             {
-                while (networks.Next(1, out var network, out var fetched) == 0 && fetched == 1)
+                IntPtr network = IntPtr.Zero;
+                uint fetched = 0;
+                if (((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, uint*, int>)Slot(networks, NextSlot))(networks, 1, &network, &fetched) != 0 || fetched != 1) break;
+                try
                 {
-                    try
-                    {
-                        categories.Add(network.GetCategory());
-                    }
-                    finally
-                    {
-                        Marshal.ReleaseComObject(network);
-                    }
+                    int category;
+                    Check(((delegate* unmanaged[Stdcall]<IntPtr, int*, int>)Slot(network, GetCategorySlot))(network, &category));
+                    categories.Add(category);
                 }
-            }
-            finally
-            {
-                Marshal.ReleaseComObject(networks);
+                finally
+                {
+                    Release(network);
+                }
             }
         }
         catch (COMException error)
@@ -227,67 +244,43 @@ internal sealed class WindowsNetworkCategory : INetworkCategory, IDisposable
         }
         finally
         {
-            if (manager is not null) Marshal.ReleaseComObject(manager);
+            if (networks != IntPtr.Zero) Release(networks);
+            if (manager != IntPtr.Zero) Release(manager);
+            if (joined) CoUninitialize();
         }
         return categories;
     }
+
+    /// <summary>Throws a <see cref="COMException"/> for a failed call, as .NET's built-in COM did.</summary>
+    private static void Check(int result)
+    {
+        if (result < 0) throw new COMException("The Network List Manager refused a call.", result);
+    }
+
+    private static void Release(IntPtr unknown) => ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Slot(unknown, ReleaseSlot))(unknown);
+
+    private static IntPtr Slot(IntPtr instance, int slot) => (*(IntPtr**)instance)[slot];
 
     private void OnAddressChanged(object? sender, EventArgs e) => Changed?.Invoke();
 
     private void OnAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e) => Changed?.Invoke();
 
-    [ComImport, Guid("DCB00000-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
-    private interface INetworkListManager
-    {
-        IEnumNetworks GetNetworks(int flags);
-    }
+    [DllImport("ole32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int CoCreateInstance(Guid* classId, IntPtr outer, int context, Guid* interfaceId, IntPtr* instance);
 
-    [ComImport, Guid("DCB00003-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
-    private interface IEnumNetworks
-    {
-        [DispId(-4)]
-        object NewEnum { [return: MarshalAs(UnmanagedType.Interface)] get; }
+    [DllImport("ole32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int CoInitializeEx(IntPtr reserved, int coInit);
 
-        [PreserveSig]
-        int Next(uint count, out INetwork network, out uint fetched);
-    }
-
-    [ComImport, Guid("DCB00002-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
-    private interface INetwork
-    {
-        [return: MarshalAs(UnmanagedType.BStr)]
-        string GetName();
-
-        void SetName([MarshalAs(UnmanagedType.BStr)] string name);
-
-        [return: MarshalAs(UnmanagedType.BStr)]
-        string GetDescription();
-
-        void SetDescription([MarshalAs(UnmanagedType.BStr)] string description);
-
-        Guid GetNetworkId();
-
-        int GetDomainType();
-
-        [return: MarshalAs(UnmanagedType.Interface)]
-        object GetNetworkConnections();
-
-        void GetTimeCreatedAndConnected(out uint createdLow, out uint createdHigh, out uint connectedLow, out uint connectedHigh);
-
-        bool IsConnectedToInternet { [return: MarshalAs(UnmanagedType.VariantBool)] get; }
-
-        bool IsConnected { [return: MarshalAs(UnmanagedType.VariantBool)] get; }
-
-        int GetConnectivity();
-
-        int GetCategory();
-    }
+    [DllImport("ole32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern void CoUninitialize();
 }
 
 /// <summary>
 /// DNS-SD through Windows' own mDNS (households design §3): <c>DnsServiceRegister</c> to announce, <c>DnsServiceBrowse</c>
 /// and <c>DnsServiceResolve</c> to find, all asynchronous with callbacks on a system thread. Everything handed to Windows
 /// stays alive until its callback says Windows is done with it; what Windows never finishes with is left, never freed early.
+/// The callbacks are static methods Windows calls directly, which a service compiled ahead of time (Plan AG) needs no
+/// delegate marshalling for.
 /// </summary>
 internal sealed class WindowsDiscovery(ILogger log) : IDiscovery
 {
@@ -305,25 +298,13 @@ internal sealed class WindowsDiscovery(ILogger log) : IDiscovery
     private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan CancelWait = TimeSpan.FromSeconds(2);
 
-    // Kept for the process's life, so Windows can call them whenever it likes.
-    private static readonly RegisterComplete OnRegistered = Registered;
-    private static readonly BrowseCallback OnBrowsed = Browsed;
-    private static readonly ResolveComplete OnResolved = Resolved;
-    private static readonly IntPtr RegisteredPointer = Marshal.GetFunctionPointerForDelegate(OnRegistered);
-    private static readonly IntPtr BrowsedPointer = Marshal.GetFunctionPointerForDelegate(OnBrowsed);
-    private static readonly IntPtr ResolvedPointer = Marshal.GetFunctionPointerForDelegate(OnResolved);
+    // Static methods, so Windows can call them whenever it likes.
+    private static readonly unsafe IntPtr RegisteredPointer = (IntPtr)(delegate* unmanaged[Stdcall]<uint, IntPtr, IntPtr, void>)&Registered;
+    private static readonly unsafe IntPtr BrowsedPointer = (IntPtr)(delegate* unmanaged[Stdcall]<uint, IntPtr, IntPtr, void>)&Browsed;
+    private static readonly unsafe IntPtr ResolvedPointer = (IntPtr)(delegate* unmanaged[Stdcall]<uint, IntPtr, IntPtr, void>)&Resolved;
 
     private readonly Lock _gate = new();
     private Registration? _registration;
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate void RegisterComplete(uint status, IntPtr context, IntPtr instance);
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate void BrowseCallback(uint status, IntPtr context, IntPtr records);
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate void ResolveComplete(uint status, IntPtr context, IntPtr instance);
 
     public void Register(string instance, int port, IReadOnlyDictionary<string, string> txt) => Supported(() => RegisterCore(instance, port, txt));
 
@@ -514,6 +495,7 @@ internal sealed class WindowsDiscovery(ILogger log) : IDiscovery
         log.LogInformation("No longer announcing this PC on the network");
     }
 
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static void Registered(uint status, IntPtr context, IntPtr instance)
     {
         try
@@ -527,6 +509,7 @@ internal sealed class WindowsDiscovery(ILogger log) : IDiscovery
         }
     }
 
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static void Browsed(uint status, IntPtr context, IntPtr records)
     {
         try
@@ -554,6 +537,7 @@ internal sealed class WindowsDiscovery(ILogger log) : IDiscovery
         }
     }
 
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static void Resolved(uint status, IntPtr context, IntPtr instance)
     {
         try

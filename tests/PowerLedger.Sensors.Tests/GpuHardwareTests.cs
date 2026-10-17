@@ -61,7 +61,7 @@ public class GpuHardwareTests(ITestOutputHelper output)
     {
         using var dxgi = new DxgiAdapters();
         var adapters = dxgi.Current();
-        foreach (var adapter in adapters) output.WriteLine($"{adapter.Description} {adapter.VendorId:X4}:{adapter.DeviceId:X4} {adapter.DedicatedBytes >> 20} MB");
+        foreach (var adapter in adapters) output.WriteLine($"{adapter.Description} {adapter.VendorId:X4}:{adapter.DeviceId:X4} {adapter.DedicatedBytes >> 20} MB: {adapter}");
 
         adapters.ShouldNotBeEmpty();
         adapters.ShouldAllBe(a => a.Description.Length > 0);

@@ -19,10 +19,11 @@ public sealed record GpuAdapter(string Description, uint VendorId, ulong Dedicat
 /// <summary>
 /// The graphics adapters Windows lists, through DXGI. Taking the list wakes a switched-off discrete GPU for most of a
 /// second, as measured on the development laptop, while asking whether a list is still current wakes nothing; so the
-/// list is kept, and taken again only when a driver has restarted or an adapter has come or gone. Single-threaded: the
-/// sampling loop owns it.
+/// list is kept, and taken again only when a driver has restarted or an adapter has come or gone. DXGI's interfaces are
+/// called through their vtables, at the slots dxgi.h declares their methods in: the service is compiled ahead of time
+/// (Plan AG), which has no built-in COM. Single-threaded: the sampling loop owns it.
 /// </summary>
-internal sealed class DxgiAdapters : IDisposable
+internal sealed unsafe class DxgiAdapters : IDisposable
 {
     /// <summary>DXGI_ERROR_NOT_FOUND: there is no adapter at this index, so the list is complete.</summary>
     private const int NotFound = unchecked((int)0x887A0002);
@@ -30,59 +31,81 @@ internal sealed class DxgiAdapters : IDisposable
     /// <summary>DXGI_ADAPTER_FLAG_SOFTWARE.</summary>
     private const uint SoftwareFlag = 2;
 
-    private IDXGIFactory1? _factory;
+    /// <summary>IDXGIFactory1's slots after IUnknown's three, IDXGIObject's four and IDXGIFactory's five.</summary>
+    private const int EnumAdapters1Slot = 12;
+    private const int IsCurrentSlot = 13;
+
+    /// <summary>IDXGIAdapter1's GetDesc1, after IUnknown's three, IDXGIObject's four and IDXGIAdapter's three.</summary>
+    private const int GetDesc1Slot = 10;
+
+    private const int ReleaseSlot = 2;
+
+    private static readonly Guid FactoryInterface = new("770aae78-f26f-4dba-a829-253c83d1b387");
+
+    /// <summary>The IDXGIFactory1 the list came from, which says whether it is still current.</summary>
+    private IntPtr _factory;
     private IReadOnlyList<GpuAdapter> _adapters = [];
 
     /// <summary>The adapters as Windows lists them now. Throws when DXGI will not answer.</summary>
     public IReadOnlyList<GpuAdapter> Current()
     {
-        if (_factory is not null && _factory.IsCurrent()) return _adapters;
+        if (_factory != IntPtr.Zero && IsCurrent(_factory)) return _adapters;
         Release();
-        var iid = typeof(IDXGIFactory1).GUID;
-        Marshal.ThrowExceptionForHR(CreateDXGIFactory1(ref iid, out var factory));
-        _factory = (IDXGIFactory1)factory;
-        _adapters = List(_factory);
+        var id = FactoryInterface;
+        IntPtr factory;
+        Marshal.ThrowExceptionForHR(CreateDXGIFactory1(&id, &factory));
+        _factory = factory;
+        _adapters = List(factory);
         return _adapters;
     }
 
     public void Dispose() => Release();
 
-    private static List<GpuAdapter> List(IDXGIFactory1 factory)
+    private static List<GpuAdapter> List(IntPtr factory)
     {
         var adapters = new List<GpuAdapter>();
         for (uint index = 0; ; index++)
         {
-            var result = factory.EnumAdapters1(index, out var adapter);
+            IntPtr adapter;
+            var result = ((delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)Slot(factory, EnumAdapters1Slot))(factory, index, &adapter);
             if (result == NotFound) return adapters;
             Marshal.ThrowExceptionForHR(result);
             try
             {
-                Marshal.ThrowExceptionForHR(adapter.GetDesc1(out var desc));
+                AdapterDesc1 desc;
+                Marshal.ThrowExceptionForHR(((delegate* unmanaged[Stdcall]<IntPtr, AdapterDesc1*, int>)Slot(adapter, GetDesc1Slot))(adapter, &desc));
                 adapters.Add(new GpuAdapter(
-                    desc.Description, desc.VendorId, desc.DedicatedVideoMemory,
+                    new string(desc.Description), desc.VendorId, desc.DedicatedVideoMemory,
                     desc.LuidLowPart, desc.LuidHighPart, (desc.Flags & SoftwareFlag) != 0, desc.DeviceId));
             }
             finally
             {
-                Marshal.FinalReleaseComObject(adapter);
+                ReleaseInterface(adapter);
             }
         }
     }
 
+    private static bool IsCurrent(IntPtr factory) => ((delegate* unmanaged[Stdcall]<IntPtr, int>)Slot(factory, IsCurrentSlot))(factory) != 0;
+
     private void Release()
     {
-        if (_factory is null) return;
-        Marshal.FinalReleaseComObject(_factory);
-        _factory = null;
+        if (_factory == IntPtr.Zero) return;
+        ReleaseInterface(_factory);
+        _factory = IntPtr.Zero;
     }
 
-    [DllImport("dxgi.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int CreateDXGIFactory1(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object factory);
+    private static void ReleaseInterface(IntPtr unknown) => ((delegate* unmanaged[Stdcall]<IntPtr, uint>)Slot(unknown, ReleaseSlot))(unknown);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private static IntPtr Slot(IntPtr instance, int slot) => (*(IntPtr**)instance)[slot];
+
+    [DllImport("dxgi.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int CreateDXGIFactory1(Guid* iid, IntPtr* factory);
+
+    /// <summary>DXGI_ADAPTER_DESC1, as dxgi.h lays it out.</summary>
+    [StructLayout(LayoutKind.Sequential)]
     private struct AdapterDesc1
     {
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+        public fixed char Description[128];
         public uint VendorId;
         public uint DeviceId;
         public uint SubSysId;
@@ -93,44 +116,5 @@ internal sealed class DxgiAdapters : IDisposable
         public uint LuidLowPart;
         public int LuidHighPart;
         public uint Flags;
-    }
-
-    /// <summary>IDXGIFactory1 with IDXGIObject's and IDXGIFactory's methods in vtable order. Only the last two are called;
-    /// the others hold their slots.</summary>
-    [ComImport, Guid("770aae78-f26f-4dba-a829-253c83d1b387"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDXGIFactory1
-    {
-        void SetPrivateData();
-        void SetPrivateDataInterface();
-        void GetPrivateData();
-        void GetParent();
-        void EnumAdapters();
-        void MakeWindowAssociation();
-        void GetWindowAssociation();
-        void CreateSwapChain();
-        void CreateSoftwareAdapter();
-
-        [PreserveSig]
-        int EnumAdapters1(uint index, out IDXGIAdapter1 adapter);
-
-        [PreserveSig]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        bool IsCurrent();
-    }
-
-    /// <summary>IDXGIAdapter1 with IDXGIObject's and IDXGIAdapter's methods in vtable order. Only GetDesc1 is called.</summary>
-    [ComImport, Guid("29038f61-3839-4626-91fd-086879011a05"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDXGIAdapter1
-    {
-        void SetPrivateData();
-        void SetPrivateDataInterface();
-        void GetPrivateData();
-        void GetParent();
-        void EnumOutputs();
-        void GetDesc();
-        void CheckInterfaceSupport();
-
-        [PreserveSig]
-        int GetDesc1(out AdapterDesc1 desc);
     }
 }

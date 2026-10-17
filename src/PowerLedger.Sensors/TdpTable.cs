@@ -91,7 +91,7 @@ public sealed partial class TdpTable(IReadOnlyDictionary<string, double> cpu, IR
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("PowerLedger.Sensors.tdp-table.json")
             ?? throw new InvalidOperationException("tdp-table.json is missing from the assembly");
-        var parsed = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, double>>>(stream)
+        var parsed = JsonSerializer.Deserialize(stream, SensorsJson.Default.DictionaryStringDictionaryStringDouble)
             ?? throw new InvalidOperationException("tdp-table.json is not a table");
         return new TdpTable(
             parsed.GetValueOrDefault("cpu") ?? new Dictionary<string, double>(),

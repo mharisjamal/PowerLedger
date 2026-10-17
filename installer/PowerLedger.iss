@@ -77,6 +77,12 @@ UninstallLogging=yes
 ; Before a public release: sign the installer and the uninstaller (spec §11), e.g.
 ; SignTool=signtool sign /fd sha256 /tr http://timestamp.acs.microsoft.com /td sha256 $f
 
+[InstallDelete]
+; The service's folder is emptied before its files are copied, the service having been stopped in PrepareToInstall. Since
+; 0.13.0 the service is one native program (Plan AG); an older build's runtime and libraries, some 240 files, would
+; otherwise stay beside it for good. Only once its program is gone (see ServiceProgramGone).
+Type: filesandordirs; Name: "{app}\Service"; Check: ServiceProgramGone
+
 [Files]
 ; Each build carries its own runtime; the Check installs the one for this PC. x64 comes first, so x64 PCs, most of
 ; them, unpack only their own build; Arm64 and x86 PCs read through the builds before theirs first, a few seconds. One
@@ -162,6 +168,15 @@ end;
 function ServiceExecutable: string;
 begin
   Result := ExpandConstant('{app}\Service\PowerLedger.Service.exe');
+end;
+
+{ [InstallDelete]: true when the service's folder may be emptied before the copy, its program being gone, or deleted
+  now, which a program still running can't be. A service that wouldn't stop keeps its folder, and the copy replaces
+  what it can, as before 0.13.0. }
+function ServiceProgramGone: Boolean;
+begin
+  Result := not FileExists(ServiceExecutable) or DeleteFile(ServiceExecutable);
+  Log(Format('Emptying the service''s folder before the copy: %d', [Ord(Result)]));
 end;
 
 { Households (design §3): the other PCs in a household reach the service's listener, inbound TCP to the service's program,

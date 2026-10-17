@@ -9,6 +9,8 @@ Inno Setup 7 installed for this user or for everyone, else an ISCC.exe on PATH t
 The version comes from Directory.Build.props, so the installer and the programs always agree.
 The installer holds the x64, the Arm64 and the 32-bit x86 build, each with its own .NET runtime, and downloads nothing. Its strong
 compression takes a few minutes; -Fast is quicker and makes a bigger installer.
+The service is compiled to native code (scripts\publish.ps1), which needs Visual Studio's C++ build tools on the machine
+building; -ServiceJit builds it on the JIT as before, where they aren't installed.
 Google's Desktop OAuth client secret comes from POWERLEDGER_GOOGLE_CLIENT_SECRET, else
 %USERPROFILE%\.powerledger\google-client-secret.txt, and is never printed; with neither, the build still succeeds, with
 Google sign-in unavailable.
@@ -32,6 +34,9 @@ It is compressed with lzma2/fast, since the test doesn't care about its size.
 .PARAMETER For
 Which installers to compile: `both` holds every build, `x64`, `arm64` and `x86` only their own and are much smaller,
 which is what an update downloads.
+
+.PARAMETER ServiceJit
+Publishes the service on the JIT, as before Plan AG, rather than as native code (see scripts\publish.ps1).
 #>
 param(
     [string]$Configuration = 'Release',
@@ -40,7 +45,8 @@ param(
     [switch]$Fast,
     [switch]$TestVariants,
     [ValidateSet('both', 'x64', 'arm64', 'x86')]
-    [string[]]$For = @('both')
+    [string[]]$For = @('both'),
+    [switch]$ServiceJit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,7 +72,7 @@ function Get-GoogleClientSecret {
 
 if (-not $SkipPublish) {
     $googleClientSecret = Get-GoogleClientSecret
-    & (Join-Path $root 'scripts\publish.ps1') -Configuration $Configuration -GoogleClientSecret $googleClientSecret
+    & (Join-Path $root 'scripts\publish.ps1') -Configuration $Configuration -GoogleClientSecret $googleClientSecret -ServiceJit:$ServiceJit
 }
 
 # The major version of an ISCC.exe, from the banner it prints, since the file itself carries no version.
