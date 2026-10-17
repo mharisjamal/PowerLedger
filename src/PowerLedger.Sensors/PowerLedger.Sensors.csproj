@@ -18,8 +18,11 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <!-- AMD's libraries hand out tables of function pointers, which are called through function pointers. -->
+    <!-- AMD's libraries hand out tables of function pointers, which are called through function pointers, and WMI's and
+         DXGI's COM interfaces are called through their vtables. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The service is compiled ahead of time (Plan AG), so this assembly is held to that by the analysers. -->
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
 </Project>
