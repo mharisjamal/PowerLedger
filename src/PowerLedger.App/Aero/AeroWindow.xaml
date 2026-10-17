@@ -67,10 +67,11 @@
                 </Style.Triggers>
             </Style>
             <!-- A disc with letters: a PC in "Your PCs", this one in the accent and the others in violet, as the mockup's .nav row
-                 40 high: the 26 px disc, the name 12 after it and the watts in the mono face at the right. -->
+                 40 high: the 26 px disc, the name 12 after it and the watts in the mono face at the right (Plan AG: every PC's
+                 watts, as the mockup's; the tooltip says what they are). -->
             <DataTemplate x:Key="PcRow" DataType="{x:Type local:PcRow}">
                 <Button Style="{StaticResource A.RowBtn}" Height="40" Padding="14,0" Margin="0,4,0,0" Click="PcClick" AutomationProperties.Name="{Binding Name}"
-                        AutomationProperties.HelpText="{Binding Figure}" ToolTip="{Binding Name}" Foreground="{DynamicResource A.B.NavText}">
+                        AutomationProperties.HelpText="{Binding Detail}" ToolTip="{Binding Tip}" Foreground="{DynamicResource A.B.NavText}">
                     <DockPanel>
                         <Grid Width="26" Height="26">
                             <Ellipse>

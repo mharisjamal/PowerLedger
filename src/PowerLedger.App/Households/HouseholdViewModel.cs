@@ -18,8 +18,10 @@ internal sealed record HouseholdPeriod(string Title, string Energy, IReadOnlyLis
 /// <summary>One member row, ready for the page: its name and kind ("Laptop" or "Desktop"), whether it is this PC, this
 /// month's energy for its label, its share of the household's energy this month for its bar (0 to 1), the status words
 /// ("synced 2 minutes ago", "last seen 3 days ago", "left"), and whether it has left (review finding follow-up, task
-/// 0.8: a left row offers Remove its rows).</summary>
-internal sealed record HouseholdMemberDisplay(string DeviceId, string Name, string Kind, bool IsThisPc, string Energy, double Share, string Status, bool IsLeft)
+/// 0.8: a left row offers Remove its rows). <paramref name="RecentWatts"/> (Plan AG): what it drew on average while awake in
+/// its newest hour, while that hour is recent (<see cref="HouseholdViewModel.RecentFor"/>); null otherwise.</summary>
+internal sealed record HouseholdMemberDisplay(
+    string DeviceId, string Name, string Kind, bool IsThisPc, string Energy, double Share, string Status, bool IsLeft, double? RecentWatts = null)
 {
     /// <summary>Another current member: offers Remove.</summary>
     public bool CanRemove => !IsThisPc && !IsLeft;
@@ -348,8 +350,22 @@ internal sealed class HouseholdViewModel : ObservableObject, IDisposable
         title, Format.Kwh(totals.EnergyKwh, _culture),
         [.. totals.Costs.Select(c => new HouseholdCostLine(c.Currency, Money.Format(c.Cost, c.Currency, _culture)))]);
 
+    /// <summary>
+    /// How long after a PC's newest hour ended that hour still says what it draws (Plan AG): a PC builds its hour rows once
+    /// an hour, at its first household round after the hour (every 15 minutes), and another PC has them by its own next
+    /// round at the latest, so a PC that is on always has an hour that ended within about an hour and a half; past two
+    /// hours it has been asleep, off or away from the household for a while.
+    /// </summary>
+    internal static readonly TimeSpan RecentFor = TimeSpan.FromHours(2);
+
+    /// <summary>What <paramref name="latest"/> says its PC draws: its average while awake that hour, while the hour ended
+    /// within <see cref="RecentFor"/> of <paramref name="now"/>; otherwise none.</summary>
+    internal static double? Recent(DeviceLatestHour? latest, DateTimeOffset now)
+        => latest is { } hour && now - hour.Hour.AddHours(1) <= RecentFor && double.IsFinite(hour.Watts) && hour.Watts >= 0 ? hour.Watts : null;
+
     private IReadOnlyList<HouseholdMemberDisplay> Rows(HouseholdStatus household, HouseholdSnapshot snapshot, DateTimeOffset now)
     {
+        var latest = (snapshot.Latest ?? []).ToDictionary(h => h.DeviceId, StringComparer.Ordinal);
         var energyByDevice = snapshot.Month.ByDevice.ToDictionary(d => d.DeviceId, d => d.EnergyKwh, StringComparer.Ordinal);
         // Review 12: the bar is the PC's share of the month, as the page labels it, so the bars add up to the whole.
         var total = snapshot.Month.ByDevice.Sum(d => Math.Max(0, d.EnergyKwh));
@@ -360,7 +376,8 @@ internal sealed class HouseholdViewModel : ObservableObject, IDisposable
                 var isThisPc = m.DeviceId == household.DeviceId;
                 return new HouseholdMemberDisplay(
                     m.DeviceId, m.Name, m.Kind == ChassisKind.Laptop ? "Laptop" : "Desktop", isThisPc,
-                    Format.Kwh(energy, _culture), total > 0 ? Math.Max(0, energy) / total : 0, isThisPc ? "" : StatusOf(m, now), m.Left is not null);
+                    Format.Kwh(energy, _culture), total > 0 ? Math.Max(0, energy) / total : 0, isThisPc ? "" : StatusOf(m, now), m.Left is not null,
+                    Recent(latest.GetValueOrDefault(m.DeviceId), now));
             })
             .ToList();
     }

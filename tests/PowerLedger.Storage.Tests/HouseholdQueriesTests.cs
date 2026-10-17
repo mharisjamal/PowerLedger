@@ -128,4 +128,38 @@ public class HouseholdQueriesTests
         using var t = HouseholdSchema.Create();
         new HouseholdQueries(t.Db).DeviceReports(Fixtures.T0, Fixtures.T0.AddHours(1)).ShouldBeEmpty();
     }
+
+    /// <summary>Plan AG: each PC's newest hour it was awake for a minute or more, with what it drew awake then (its parts,
+    /// which add up to its awake energy; not the hour's counted energy, which carries any sleep laid back over it) and for
+    /// how long, so the sidebar can say what it draws.</summary>
+    [Fact]
+    public void Latest_hours_are_each_pcs_newest_hour_awake_with_its_awake_energy_and_time()
+    {
+        using var t = HouseholdSchema.Create();
+        HouseholdSchema.AddRow(t, "aaaa", Rows.Ms(Fixtures.T0), 1000, null, null, Rows.Ms(Fixtures.T0), cpuWh: 400, gpuWh: 100, displayWh: 50, restWh: 450);
+        HouseholdSchema.AddRow(t, "aaaa", Rows.Ms(Fixtures.T0.AddHours(1)), 80, null, null, Rows.Ms(Fixtures.T0), cpuWh: 30, gpuWh: 0, displayWh: 5, restWh: 25, onSeconds: 1800);
+        // Slept through: a row with its sleep alone, and one awake for only half a minute.
+        HouseholdSchema.AddRow(t, "aaaa", Rows.Ms(Fixtures.T0.AddHours(2)), 3, null, null, Rows.Ms(Fixtures.T0), onSeconds: 0);
+        HouseholdSchema.AddRow(t, "aaaa", Rows.Ms(Fixtures.T0.AddHours(3)), 1, null, null, Rows.Ms(Fixtures.T0), restWh: 0.5, onSeconds: 30);
+        HouseholdSchema.AddRow(t, "bbbb", Rows.Ms(Fixtures.T0.AddHours(-5)), 61, null, null, Rows.Ms(Fixtures.T0), cpuWh: 20, restWh: 41);
+
+        var latest = new HouseholdQueries(t.Db).LatestHours();
+
+        latest.Count.ShouldBe(2);
+        var a = latest.Single(h => h.DeviceId == "aaaa");
+        a.Hour.ShouldBe(Fixtures.T0.AddHours(1));
+        a.AwakeWh.ShouldBe(60, 1e-9);
+        a.OnSeconds.ShouldBe(1800);
+        a.Watts.ShouldBe(120, 1e-9, "60 Wh over half an hour");
+        var b = latest.Single(h => h.DeviceId == "bbbb");
+        b.Hour.ShouldBe(Fixtures.T0.AddHours(-5));
+        b.Watts.ShouldBe(61, 1e-9);
+    }
+
+    [Fact]
+    public void Latest_hours_with_no_rows_are_none()
+    {
+        using var t = HouseholdSchema.Create();
+        new HouseholdQueries(t.Db).LatestHours().ShouldBeEmpty();
+    }
 }

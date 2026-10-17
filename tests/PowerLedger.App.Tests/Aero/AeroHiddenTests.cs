@@ -50,4 +50,32 @@ public class AeroHiddenTests
                 window.CloseForSwitch();
             }
         });
+
+    /// <summary>Plan AG: another PC's watts in "Your PCs" come with the household's hourly rows, and Offline follows the
+    /// clock, so while the window shows the household is read again every few minutes; hidden, it isn't.</summary>
+    [Fact]
+    public void Your_pcs_are_read_again_every_few_minutes_while_shown_and_never_while_hidden()
+        => UiHarness.OnUi(() =>
+        {
+            using var saver = new FakeSaver();
+            var shell = AeroFixtures.Shell(saver);
+            var window = AeroHost.Window(shell);
+            using var motion = AeroMotion.Force(true);
+            window.Show();
+            try
+            {
+                UiHarness.Pump(TimeSpan.FromMilliseconds(300));
+                AeroWindow.PcsEvery.ShouldBeLessThanOrEqualTo(TimeSpan.FromMinutes(5));
+                window.ReadsPcs.ShouldBeTrue("shown");
+                window.Hide();
+                window.ReadsPcs.ShouldBeFalse("hidden");
+                window.Show();
+                window.ReadsPcs.ShouldBeTrue("shown again");
+            }
+            finally
+            {
+                window.CloseForSwitch();
+            }
+            window.ReadsPcs.ShouldBeFalse("closed");
+        });
 }

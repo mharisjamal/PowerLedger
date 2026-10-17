@@ -16,6 +16,14 @@ public sealed record DeviceEnergy(string DeviceId, double EnergyKwh);
 /// needs no currency, and cost split by currency, since amounts in different currencies are never added together.</summary>
 public sealed record HouseholdRangeTotals(double EnergyKwh, IReadOnlyList<CurrencyCost> Costs, IReadOnlyList<DeviceEnergy> ByDevice);
 
+/// <summary>A PC's newest hour awake in household_rows (Plan AG, Aero's "Your PCs"): when the hour began, what the PC drew
+/// awake in it (its parts, which add up to its awake energy) and for how long.</summary>
+public sealed record DeviceLatestHour(string DeviceId, DateTimeOffset Hour, double AwakeWh, double OnSeconds)
+{
+    /// <summary>What it drew on average while awake that hour.</summary>
+    public double Watts => OnSeconds > 0 ? AwakeWh * 3600 / OnSeconds : double.NaN;
+}
+
 /// <summary>One PC's own report over a range (Plan N task A5: a page per member PC), the same bands the main report
 /// uses, from its rows in household_rows.</summary>
 public sealed record DeviceReport(
@@ -77,6 +85,29 @@ public sealed class HouseholdQueries(SqliteDatabase db)
             .OrderBy(d => d.DeviceId, StringComparer.Ordinal)
             .ToList();
         return new HouseholdRangeTotals(rows.Sum(r => r.EnergyWh) / 1000, costs, byDevice);
+    }
+
+    /// <summary>The least awake time in an hour for it to say what its PC draws: half a minute awake (a sleep's wake) is
+    /// too little to go by.</summary>
+    public const double LatestAtLeastSeconds = 60;
+
+    /// <summary>Each PC's newest hour with it awake for <see cref="LatestAtLeastSeconds"/> or more (Plan AG): an hour slept
+    /// through, which carries only its sleep, is passed over. Its awake energy is the hour's parts, not its counted energy,
+    /// which carries any sleep laid back over it.</summary>
+    public IReadOnlyList<DeviceLatestHour> LatestHours()
+    {
+        using var c = db.Open();
+        using var cmd = c.CreateCommand();
+        // SQLite takes a bare column of an aggregate query with MAX from the row holding the maximum.
+        cmd.CommandText = """
+            SELECT device_id, MAX(hour_ms), cpu_wh + gpu_wh + display_wh + rest_wh, on_s FROM household_rows
+            WHERE on_s >= $least GROUP BY device_id ORDER BY device_id
+            """;
+        Rows.Add(cmd, "$least", LatestAtLeastSeconds);
+        using var reader = cmd.ExecuteReader();
+        var rows = new List<DeviceLatestHour>();
+        while (reader.Read()) rows.Add(new DeviceLatestHour(reader.GetString(0), Rows.Time(reader.GetInt64(1)), reader.GetDouble(2), reader.GetDouble(3)));
+        return rows;
     }
 
     /// <summary>One report per PC that has rows in [<paramref name="from"/>, <paramref name="to"/>) (Plan N task A5),

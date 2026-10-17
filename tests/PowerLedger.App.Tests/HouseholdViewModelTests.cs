@@ -304,6 +304,40 @@ public class HouseholdViewModelTests
         model.Members.Single().Status.ShouldBe("not synced yet");
     }
 
+    /// <summary>Plan AG: Aero's "Your PCs" gives another PC's watts as the mockup does, from what it drew awake in its
+    /// newest hour; once that hour ended over two hours ago (rows come once an hour, up to half an hour late through the
+    /// server) it has none, and the sidebar says it is offline.</summary>
+    [Fact]
+    public void Another_pcs_recent_watts_are_its_newest_hours_while_that_hour_is_recent()
+    {
+        _link.Status = InHousehold("aaaa");
+        _link.Connect(true);
+        var hour = new DateTimeOffset(2026, 9, 8, 13, 0, 0, TimeSpan.Zero);   // ended 32 minutes before now
+        _history.Answer = _ => SnapshotWith(
+            [
+                new HouseholdMemberRow("aaaa", "Desktop-1", ChassisKind.Desktop, Now.AddDays(-30), null, null),
+                new HouseholdMemberRow("bbbb", "Laptop-2", ChassisKind.Laptop, Now.AddDays(-10), null, Now.AddMinutes(-20)),
+                new HouseholdMemberRow("cccc", "Study-PC", ChassisKind.Desktop, Now.AddDays(-10), null, Now.AddHours(-3)),
+                new HouseholdMemberRow("dddd", "New-PC", ChassisKind.Desktop, Now.AddDays(-1), null, Now.AddMinutes(-5)),
+            ]) with
+            {
+                Latest =
+                [
+                    new DeviceLatestHour("aaaa", hour, 150, 3600),
+                    new DeviceLatestHour("bbbb", hour, 30.5, 1800),
+                    new DeviceLatestHour("cccc", hour.AddHours(-2).AddMinutes(-1), 61, 3600),
+                ],
+            };
+        var model = Model();
+
+        model.Show();
+
+        model.Members.Single(m => m.DeviceId == "bbbb").RecentWatts.ShouldBe(61);
+        model.Members.Single(m => m.DeviceId == "cccc").RecentWatts.ShouldBeNull("its newest hour ended over two hours ago");
+        model.Members.Single(m => m.DeviceId == "dddd").RecentWatts.ShouldBeNull("no hour of it yet");
+        model.Members.Single(m => m.DeviceId == "aaaa").RecentWatts.ShouldBe(150, "this PC's too, though the sidebar shows its live watts");
+    }
+
     [Fact]
     public void A_sync_just_under_a_day_old_still_reads_as_synced_not_last_seen()
     {
