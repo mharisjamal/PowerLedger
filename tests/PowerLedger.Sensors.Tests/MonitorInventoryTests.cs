@@ -1,4 +1,3 @@
-using System.Management;
 using PowerLedger.Sensors;
 using Shouldly;
 
@@ -57,7 +56,7 @@ public class MonitorInventoryTests
 
     /// <summary>What a class WMI refuses with <paramref name="status"/> lists, as the inventory reads the refusal: no display
     /// when the status means the class has no instances, and no answer otherwise.</summary>
-    private static Display[]? Refused(ManagementStatus status) => Wmi.MeansNoInstances(status) ? [] : null;
+    private static Display[]? Refused(WmiStatus status) => Wmi.MeansNoInstances(status) ? [] : null;
 
     [Theory]
     [InlineData(0x80000000u)]   // internal
@@ -106,19 +105,19 @@ public class MonitorInventoryTests
     }
 
     [Theory]
-    [InlineData("WmiMonitorID", ManagementStatus.Timedout)]
-    [InlineData("WmiMonitorConnectionParams", ManagementStatus.Timedout)]
-    [InlineData("WmiMonitorBasicDisplayParams", ManagementStatus.Timedout)]
-    [InlineData("WmiMonitorID", ManagementStatus.AccessDenied)]
-    [InlineData("WmiMonitorConnectionParams", ManagementStatus.ProviderFailure)]
-    [InlineData("WmiMonitorBasicDisplayParams", ManagementStatus.Failed)]
-    public void When_a_class_that_says_which_monitors_are_attached_does_not_answer_there_is_no_answer_rather_than_no_monitors(string refused, ManagementStatus status)
+    [InlineData("WmiMonitorID", WmiStatus.TimedOut)]
+    [InlineData("WmiMonitorConnectionParams", WmiStatus.TimedOut)]
+    [InlineData("WmiMonitorBasicDisplayParams", WmiStatus.TimedOut)]
+    [InlineData("WmiMonitorID", WmiStatus.AccessDenied)]
+    [InlineData("WmiMonitorConnectionParams", WmiStatus.ProviderFailure)]
+    [InlineData("WmiMonitorBasicDisplayParams", WmiStatus.Failed)]
+    public void When_a_class_that_says_which_monitors_are_attached_does_not_answer_there_is_no_answer_rather_than_no_monitors(string refused, WmiStatus status)
         => Inventory(wmiClass => wmiClass == refused ? Refused(status) : [Dell, Lg], new Memory()).ShouldBeNull();
 
     [Theory]
-    [InlineData(ManagementStatus.NotSupported)]
-    [InlineData(ManagementStatus.InvalidClass)]
-    public void Once_no_display_is_left_the_classes_refuse_as_having_no_instances_and_the_answer_is_no_monitors(ManagementStatus status)
+    [InlineData(WmiStatus.NotSupported)]
+    [InlineData(WmiStatus.InvalidClass)]
+    public void Once_no_display_is_left_the_classes_refuse_as_having_no_instances_and_the_answer_is_no_monitors(WmiStatus status)
     {
         // As on a desktop whose only monitor was unplugged: WMI refuses every monitor class rather than list none, and a
         // refusal read as no answer would leave that monitor counted.
@@ -148,9 +147,9 @@ public class MonitorInventoryTests
     }
 
     [Theory]
-    [InlineData(ManagementStatus.NotSupported)]
-    [InlineData(ManagementStatus.InvalidClass)]
-    public void When_only_the_native_modes_have_no_instances_each_monitor_keeps_the_resolution_last_read_for_its_instance(ManagementStatus status)
+    [InlineData(WmiStatus.NotSupported)]
+    [InlineData(WmiStatus.InvalidClass)]
+    public void When_only_the_native_modes_have_no_instances_each_monitor_keeps_the_resolution_last_read_for_its_instance(WmiStatus status)
     {
         // The modes give nothing but the resolutions, so a driver that lists none says nothing of which monitors are attached.
         var memory = new Memory();

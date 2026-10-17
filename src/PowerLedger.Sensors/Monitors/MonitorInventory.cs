@@ -1,4 +1,3 @@
-using System.Management;
 using PowerLedger.Contracts;
 
 namespace PowerLedger.Sensors;
@@ -107,7 +106,7 @@ public static class MonitorInventory
             var byInstance = new Dictionary<string, (int Width, int Height)>();
             foreach (var row in rows)
             {
-                if (row["InstanceName"] is not string name || row["MonitorSourceModes"] is not ManagementBaseObject[] modes) continue;
+                if (row["InstanceName"] is not string name || row["MonitorSourceModes"] is not WmiObject[] modes) continue;
                 try
                 {
                     if (row["PreferredMonitorSourceModeIndex"] is ushort preferred && preferred < modes.Length

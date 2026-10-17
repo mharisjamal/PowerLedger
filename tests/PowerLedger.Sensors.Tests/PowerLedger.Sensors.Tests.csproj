@@ -12,9 +12,10 @@
     <PackageReference Include="Shouldly" Version="4.3.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
-    <!-- .NET's own counter classes, which the service no longer uses (Plan AG: it is compiled ahead of time), as the
-         reference the PDH reads are held to on real hardware. -->
+    <!-- .NET's own counter and WMI classes, which the service no longer uses (Plan AG: it is compiled ahead of time), as
+         the reference its PDH reads and its own WMI client are held to on real hardware. -->
     <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="10.0.12" />
+    <PackageReference Include="System.Management" Version="10.0.12" />
   </ItemGroup>
 
   <ItemGroup>
