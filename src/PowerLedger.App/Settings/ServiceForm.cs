@@ -78,10 +78,14 @@ internal sealed class ServiceForm : ObservableObject
         _threads = threads;
         _culture = culture;
         _savesItself = savesItself;
+        Plug = new PlugForm(link, threads, culture, OnChanged);
     }
 
     /// <summary>Raised on the UI thread once the service has taken the settings, with the settings it took.</summary>
     public event Action<ServiceSettings>? Saved;
+
+    /// <summary>The smart plug that measures this PC at the wall (Plan AG), saved with the rest.</summary>
+    public PlugForm Plug { get; }
 
     /// <summary>The service has sent its settings, so the form holds real values.</summary>
     public bool IsLoaded { get => _isLoaded; private set => SetProperty(ref _isLoaded, value); }
@@ -255,6 +259,7 @@ internal sealed class ServiceForm : ObservableObject
         NutUser = nut.Username;
         _nutPassword = null;
         NutHasPassword = nut.HasPassword;
+        Plug.Fill(settings.Plug);                          // settings from a service before smart plugs hold none
         IsLoaded = true;
     });
 
@@ -379,6 +384,7 @@ internal sealed class ServiceForm : ObservableObject
                 Host = NutHost.Trim(), Port = nutPort, Ups = NutUps.Trim(), Username = NutUser.Trim(), Password = _nutPassword,
                 HasPassword = NutHasPassword,
             },
+            Plug = Plug.Settings(),
         };
         problem = settings.Validate();
         return problem is null ? settings : null;
@@ -430,6 +436,7 @@ internal sealed class ServiceForm : ObservableObject
         var nut = settings.Nut ?? NutSettings.Off;
         NutHasPassword = nut.IsSetUp && (nut.Password is { } sent ? sent.Length > 0 : nut.HasPassword);
         if (ReferenceEquals(_nutPassword, nut.Password)) _nutPassword = null;
+        Plug.TakeSaved(settings.Plug);                     // and the smart plug's secret likewise (Plan AG)
         Quietly(() =>
         {
             foreach (var row in Monitors)

@@ -28,6 +28,12 @@ internal sealed class FakeService(string name) : IAsyncDisposable
     /// <summary>What a browse answers with (households design §3).</summary>
     public IReadOnlyList<FoundPc> FoundPcs { get; set; } = [];
 
+    /// <summary>What looking for smart plugs answers with (Plan AG).</summary>
+    public IReadOnlyList<FoundPlug> FoundPlugs { get; set; } = [];
+
+    /// <summary>What reading a smart plug answers with (Plan AG), the request's id put in.</summary>
+    public PlugReply PlugAnswer { get; set; } = new(0, true, "", 63.2, "PC plug");
+
     /// <summary>What starting a code pairing answers with (households design §4).</summary>
     public string HouseholdCode { get; set; } = "K7QM-2XHD-9PW4-R8TA";
 
@@ -144,6 +150,8 @@ internal sealed class FakeService(string name) : IAsyncDisposable
             or CancelPairingRequest or NewRecoveryCodeRequest or RemoveOldRowsRequest or AskAgainRequest or PairingWindowRequest
             when Refuse is { } refusal => new ErrorReply(request.Id, refusal),
         BrowsePcsRequest r => new FoundPcsReply(r.Id, FoundPcs),
+        FindPlugsRequest r => new FoundPlugsReply(r.Id, FoundPlugs, FoundPlugs.Count == 0 ? "No plug answered." : null),
+        ReadPlugRequest r => PlugAnswer with { Id = r.Id },
         StartCodePairingRequest r => new HouseholdReply(r.Id, true, "Here's your code.", HouseholdCode),
         AddPcRequest or JoinByCodeRequest or AnswerPromptRequest or RemovePcRequest or LeaveHouseholdRequest or RenamePcRequest
             or SetDiscoverableRequest or SignInRequest or SignOutRequest or DeleteAccountRequest or CancelPairingRequest

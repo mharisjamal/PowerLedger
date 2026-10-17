@@ -600,6 +600,76 @@ public class RenderingTests
                 => part.TranslatePoint(new Point(part.ActualWidth, 0), scroller).X.ShouldBeLessThanOrEqualTo(scroller.ViewportWidth + 0.5, what);
         });
 
+    /// <summary>Plan AG: Settings' smart plug, for a service that reads plugs: Find plugs lists what answered, Use puts one in
+    /// use and saves it, its reading shows as it comes, and Home Assistant's panel asks for its address and a token. Drawn as
+    /// narrow as the window gets, in both themes, to <c>settings-plug-*.png</c>; nothing runs past the page.</summary>
+    [Fact]
+    public void Settings_finds_a_smart_plug_uses_it_and_shows_its_reading()
+        => OnUi(() =>
+        {
+            foreach (var theme in new[] { Theme.Dark, Theme.Light })
+            {
+                UseTheme(theme);
+                var link = new FakeLink();
+                var settings = SettingsScreen(link);
+                link.Status = Statuses.ReadingPlugs(link.Status!);
+                link.FoundPlugsAnswer = new FoundPlugsOutcome(Statuses.Plugs, null);
+                link.PlugReadAnswer = _ => new PlugOutcome(true, "", 63.2, "PC plug", EnergyWh: 1234.5);
+                settings.Show();
+                var view = new SettingsView { DataContext = settings };
+                var window = new Window
+                {
+                    Content = view, Width = 880, Height = 900, WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = 0,
+                    ShowInTaskbar = false, ShowActivated = false,
+                };
+                window.Show();
+                try
+                {
+                    Pump(TimeSpan.FromMilliseconds(300));
+                    var scroller = view.Content.ShouldBeOfType<ScrollViewer>();
+                    var head = Find<TextBlock>(view, t => t.Text == "SMART PLUG").ShouldNotBeNull(theme.ToString());
+                    head.IsVisible.ShouldBeTrue(theme.ToString());
+
+                    Find<Button>(view, b => Equals(b.Content, "Find plugs")).ShouldNotBeNull(theme.ToString()).Command.Execute(null);
+                    Pump(TimeSpan.FromMilliseconds(150));
+                    link.PlugFinds.ShouldBe([(string?)null], theme.ToString());
+                    var shelly = Find<TextBlock>(view, t => t.Text == "PC plug · Shelly Plus Plug S · 192.168.1.40 · 63 W").ShouldNotBeNull(theme.ToString());
+                    Find<TextBlock>(view, t => t.Text == "Lamp · Kasa HS100(UK) · 192.168.1.50 · no power meter").ShouldNotBeNull(theme.ToString()).IsVisible.ShouldBeTrue();
+                    var uses = MidnightHost.AllOf<Button>(view).Where(b => Equals(b.Content, "Use") && b.IsVisible).ToList();
+                    uses.Count.ShouldBe(1, "only the plug with a meter can be used");
+                    AutomationProperties.GetName(uses[0]).ShouldBe("Use PC plug · Shelly Plus Plug S · 192.168.1.40 · 63 W");
+                    Inside(uses[0], scroller, $"the Use button on {theme}");
+
+                    uses[0].Command.Execute(null);
+                    Pump(TimeSpan.FromMilliseconds(150));
+                    ((ServiceSettings)link.Writes[^1]).Plug.ShouldBe(new PlugSettings { Kind = PlugKind.Shelly, Address = "192.168.1.40", Name = "PC plug" });
+                    Find<TextBlock>(view, t => t.Text == "PC plug at 192.168.1.40").ShouldNotBeNull(theme.ToString()).IsVisible.ShouldBeTrue();
+                    var reading = Find<TextBlock>(view, t => t.Text == "63 W at the wall · its own counter 1.2 kWh").ShouldNotBeNull(theme.ToString());
+                    reading.IsVisible.ShouldBeTrue(theme.ToString());
+                    Find<RadioButton>(view, b => Equals(b.Content, "This PC only")).ShouldNotBeNull(theme.ToString()).IsChecked.ShouldBe(true);
+                    Inside(Find<RadioButton>(view, b => Equals(b.Content, "This PC and its monitors") && b.IsVisible
+                        && b.IsChecked == false && b.DataContext is PlugForm { HasPlug: true })!, scroller, $"what the plug powers on {theme}");
+
+                    scroller.ScrollToVerticalOffset(head.TranslatePoint(default, (UIElement)scroller.Content).Y - 16);
+                    Pump(TimeSpan.FromMilliseconds(150));
+                    Save(view, 880, 900, $"settings-plug-{theme}.png");
+
+                    Find<RadioButton>(view, b => Equals(b.Content, "Home Assistant")).ShouldNotBeNull(theme.ToString()).IsChecked = true;
+                    Pump(TimeSpan.FromMilliseconds(100));
+                    Find<TextBox>(view, b => AutomationProperties.GetName(b) == "Home Assistant address").ShouldNotBeNull(theme.ToString()).IsVisible.ShouldBeTrue();
+                    MidnightHost.AllOf<PasswordBox>(view).Single(b => AutomationProperties.GetName(b) == "Home Assistant access token").IsVisible.ShouldBeTrue();
+                    shelly.IsVisible.ShouldBeFalse("the network's panel hides while Home Assistant's shows");
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+
+            static void Inside(FrameworkElement part, ScrollViewer scroller, string what)
+                => part.TranslatePoint(new Point(part.ActualWidth, 0), scroller).X.ShouldBeLessThanOrEqualTo(scroller.ViewportWidth + 0.5, what);
+        });
+
     /// <summary>The new sources (spec: GPU/UPS/PSU) are named in Settings, a UPS not yet found reads sensibly rather than
     /// "working", and neither the Settings calibration line nor Now's status bar calls a desktop's readings estimated
     /// when a UPS or power supply measures them.</summary>

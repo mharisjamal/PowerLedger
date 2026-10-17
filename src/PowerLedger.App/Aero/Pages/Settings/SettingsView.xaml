@@ -709,6 +709,157 @@
                     </StackPanel>
                 </aero:GlassPanel>
 
+                <!-- A smart plug the PC is plugged into (Plan AG), for a service that reads them, as Classic and Midnight ask for it, in
+                     Aero's wells: the plug in use, finding one on this network or connecting to Home Assistant and using one of its
+                     sensors, what it powers, and its reading as it comes. -->
+                <aero:GlassPanel Style="{StaticResource Pane}" DataContext="{Binding Plug}" Visibility="{Binding Supported, Converter={StaticResource VisibleWhen}}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Title}" Text="Smart plug" />
+                        <StackPanel Style="{StaticResource Row}">
+                            <TextBlock Style="{StaticResource Label}" Text="In use" />
+                            <TextBlock Style="{StaticResource A.Text.Body}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="340" Text="{Binding InUse}" />
+                            <Button Style="{StaticResource A.OutlineBtn}" Content="Stop using it" Margin="12,0,0,0" Command="{Binding StopUsing}"
+                                    Visibility="{Binding HasPlug, Converter={StaticResource VisibleWhen}}" />
+                        </StackPanel>
+                        <StackPanel Style="{StaticResource Row}">
+                            <TextBlock Style="{StaticResource Label}" Text="Read from" />
+                            <WrapPanel MaxWidth="560">
+                                <RadioButton Style="{StaticResource A.OptItem}" Margin="0,0,6,6" Content="A plug on this network"
+                                             IsChecked="{Binding Panel, Converter={StaticResource Is}, ConverterParameter={x:Static app:PlugPanel.Network}}" />
+                                <RadioButton Style="{StaticResource A.OptItem}" Margin="0,0,6,6" Content="Home Assistant"
+                                             IsChecked="{Binding Panel, Converter={StaticResource Is}, ConverterParameter={x:Static app:PlugPanel.HomeAssistant}}" />
+                            </WrapPanel>
+                        </StackPanel>
+                        <!-- A Shelly or a Kasa plug: found on the network, or looked for at an address, each listed with what it measures. -->
+                        <StackPanel Visibility="{Binding IsHomeAssistant, Converter={StaticResource HiddenWhen}}">
+                            <StackPanel Style="{StaticResource Row}">
+                                <TextBlock Style="{StaticResource Label}" Text="Plugs on this network" />
+                                <Button Style="{StaticResource A.OutlineBtn}" Content="Find plugs" Command="{Binding Find}" />
+                                <TextBlock Style="{StaticResource Aside}" TextWrapping="Wrap" MaxWidth="300" Text="{Binding FindMessage}"
+                                           Visibility="{Binding FindMessage, Converter={StaticResource VisibleWhenText}}" />
+                            </StackPanel>
+                            <ItemsControl ItemsSource="{Binding Found}" Focusable="False" Margin="212,0,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type app:FoundPlugRow}">
+                                        <Grid Margin="0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Style="{StaticResource A.Text.Body}" TextWrapping="Wrap" MaxWidth="440" VerticalAlignment="Center" Text="{Binding Line}" />
+                                            <Button Grid.Column="1" Style="{StaticResource A.OutlineBtn}" Content="Use" Command="{Binding Use}" Margin="12,0,0,0"
+                                                    Visibility="{Binding ShowsUse, Converter={StaticResource VisibleWhen}}" AutomationProperties.Name="{Binding Line, StringFormat=Use {0}}" />
+                                            <TextBlock Grid.Column="1" Style="{StaticResource Aside}" Text="in use" Visibility="{Binding IsInUse, Converter={StaticResource VisibleWhen}}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <StackPanel Style="{StaticResource Row}">
+                                <TextBlock Style="{StaticResource Label}" Text="Or type its address" />
+                                <TextBox Style="{StaticResource Field}" Width="200" Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Plug's name or address"
+                                         ToolTip="The plug's name or IP address on this network" />
+                                <Button Style="{StaticResource A.OutlineBtn}" Content="Find it" Command="{Binding Look}" Margin="10,0,0,0" />
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Row}">
+                                <TextBlock Style="{StaticResource Label}" Text="Password, if the plug asks" />
+                                <PasswordBox Style="{StaticResource A.Secret}" Width="200" app:PasswordEntry.Typed="{Binding NetworkPassword, Mode=OneWayToSource}"
+                                             AutomationProperties.Name="Smart plug password" />
+                                <TextBlock Style="{StaticResource Aside}" Text="saved" Visibility="{Binding NetworkHasPassword, Converter={StaticResource VisibleWhen}}" />
+                            </StackPanel>
+                        </StackPanel>
+                        <!-- A power sensor in Home Assistant: its address and a long-lived access token, then its sensors to use. -->
+                        <StackPanel Visibility="{Binding IsHomeAssistant, Converter={StaticResource VisibleWhen}}">
+                            <StackPanel Style="{StaticResource Row}">
+                                <TextBlock Style="{StaticResource Label}" Text="Home Assistant address" />
+                                <TextBox Style="{StaticResource Field}" Width="280" Text="{Binding HomeAssistantAddress, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="Home Assistant address" ToolTip="Such as http://homeassistant.local:8123" />
+                            </StackPanel>
+                            <StackPanel Style="{StaticResource Row}">
+                                <TextBlock Style="{StaticResource Label}" Text="Long-lived access token" />
+                                <PasswordBox Style="{StaticResource A.Secret}" Width="200" app:PasswordEntry.Typed="{Binding Token, Mode=OneWayToSource}"
+                                             AutomationProperties.Name="Home Assistant access token" />
+                                <TextBlock Style="{StaticResource Aside}" Text="saved" Visibility="{Binding HasToken, Converter={StaticResource VisibleWhen}}" />
+                                <Button Style="{StaticResource A.OutlineBtn}" Content="Connect" Command="{Binding Connect}" Margin="12,0,0,0" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Said}" Margin="212,2,0,4" Text="{Binding ConnectMessage}" Visibility="{Binding ConnectMessage, Converter={StaticResource VisibleWhenText}}" />
+                            <Grid Margin="0,6" Visibility="{Binding HasSensors, Converter={StaticResource VisibleWhen}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="212" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Style="{StaticResource Label}" VerticalAlignment="Top" Margin="0,8,12,0" Text="Power sensor" />
+                                <ScrollViewer Grid.Column="1" MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                    <ItemsControl ItemsSource="{Binding PowerSensors}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type app:SensorRow}">
+                                                <Grid Margin="0,4">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Style="{StaticResource A.Text.Body}" TextWrapping="Wrap" MaxWidth="440" VerticalAlignment="Center" Text="{Binding Line}" />
+                                                    <Button Grid.Column="1" Style="{StaticResource A.OutlineBtn}" Content="Use" Command="{Binding Use}" Margin="12,0,0,0"
+                                                            Visibility="{Binding IsInUse, Converter={StaticResource HiddenWhen}}" AutomationProperties.Name="{Binding Line, StringFormat=Use {0}}" />
+                                                    <TextBlock Grid.Column="1" Style="{StaticResource Aside}" Text="in use" Visibility="{Binding IsInUse, Converter={StaticResource VisibleWhen}}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <TextBlock Grid.Row="1" Style="{StaticResource Label}" VerticalAlignment="Top" Margin="0,16,12,0" Text="Energy sensor, if you like" />
+                                <ScrollViewer Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" MaxHeight="160" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                    <ItemsControl ItemsSource="{Binding EnergySensors}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type app:SensorRow}">
+                                                <Grid Margin="0,4">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Style="{StaticResource A.Text.Body}" TextWrapping="Wrap" MaxWidth="440" VerticalAlignment="Center" Text="{Binding Line}" />
+                                                    <Button Grid.Column="1" Style="{StaticResource A.OutlineBtn}" Content="Use" Command="{Binding Use}" Margin="12,0,0,0"
+                                                            Visibility="{Binding IsInUse, Converter={StaticResource HiddenWhen}}" AutomationProperties.Name="{Binding Line, StringFormat=Use {0} for energy}" />
+                                                    <TextBlock Grid.Column="1" Style="{StaticResource Aside}" Text="in use" Visibility="{Binding IsInUse, Converter={StaticResource VisibleWhen}}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel Style="{StaticResource Row}" Visibility="{Binding HasPlug, Converter={StaticResource VisibleWhen}}">
+                            <TextBlock Style="{StaticResource Label}" Text="This plug powers" />
+                            <WrapPanel MaxWidth="560">
+                                <RadioButton Style="{StaticResource A.OptItem}" Margin="0,0,6,6" Content="This PC only"
+                                             IsChecked="{Binding Load, Converter={StaticResource Is}, ConverterParameter={x:Static contracts:PlugLoad.ThisPc}}" />
+                                <RadioButton Style="{StaticResource A.OptItem}" Margin="0,0,6,6" Content="This PC and its monitors"
+                                             IsChecked="{Binding Load, Converter={StaticResource Is}, ConverterParameter={x:Static contracts:PlugLoad.ThisPcAndMonitors}}" />
+                            </WrapPanel>
+                        </StackPanel>
+                        <StackPanel Style="{StaticResource Row}" Visibility="{Binding Reading, Converter={StaticResource VisibleWhenText}}">
+                            <TextBlock Style="{StaticResource Label}" Text="Reading now" />
+                            <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="400" Text="{Binding Reading}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource A.Text.Body}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ReadingFailed}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource A.B.Text2}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Said}" Margin="212,2,0,4" Text="{Binding Said}" Visibility="{Binding Said, Converter={StaticResource VisibleWhenText}}" />
+                        <TextBlock Style="{StaticResource RowNote}" Margin="212,2,0,6"
+                                   Text="PowerLedger reads the plug on your own network, asks it only for its readings and never switches it. Tapo plugs and newer Kasa plugs need your TP-Link password, so read those through Home Assistant, with a long-lived access token from your Home Assistant profile. The service keeps the token or password encrypted." />
+                    </StackPanel>
+                </aero:GlassPanel>
+
                 <aero:GlassPanel Style="{StaticResource Pane}">
                     <StackPanel>
                         <TextBlock Style="{StaticResource Title}" Text="Sampling and history" />

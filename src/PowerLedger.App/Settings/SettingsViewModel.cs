@@ -286,18 +286,21 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public ICommand RunSetup { get; }
 
-    /// <summary>The page is shown: read everything now, and the status every ten seconds until hidden. Call on the UI thread.</summary>
+    /// <summary>The page is shown: read everything now, and the status every ten seconds until hidden, and the smart plug in
+    /// use every few (Plan AG). Call on the UI thread.</summary>
     public void Show()
     {
         _threads.Background(() => _ = ReadAllAsync(refill: true));
         Aero?.Check();   // 0.10.7: where the Aero request stands, each time Settings shows
         _timer ??= _clock.CreateTimer(_ => _ = ReadStatusAsync(), null, StatusEvery, StatusEvery);
+        Service.Plug.Start(_clock);
     }
 
     public void Hide()
     {
         _timer?.Dispose();
         _timer = null;
+        Service.Plug.Stop();
     }
 
     public void Dispose()
@@ -404,6 +407,7 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         Privacy.Apply(status?.Sharing);
         Household.Apply(status?.Household);
+        Service.Plug.ShowStatus(status);                             // a service from before smart plugs shows no plug section
         if (status is null)
         {
             ServiceState = "The service isn't running.";

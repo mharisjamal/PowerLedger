@@ -93,6 +93,29 @@ public sealed class ServiceLinkTests : IAsyncLifetime
         result.Error.ShouldBe("Finding PCs on the network needs Windows 10 version 1903 or later.");
     }
 
+    /// <summary>Plan AG: finding smart plugs and reading one go over the real pipe and come back as what the service said.</summary>
+    [Fact]
+    public async Task Smart_plugs_are_found_and_read_over_the_pipe()
+    {
+        _service.FoundPlugs = [new FoundPlug(PlugKind.Shelly, "192.168.1.40", "PC plug", "Shelly Plus Plug S", 63.2)];
+        var plug = new PlugSettings { Kind = PlugKind.Shelly, Address = "192.168.1.40" };
+
+        (await _link.FindPlugsAsync(null)).ShouldBe(new FoundPlugsOutcome(_service.FoundPlugs, null), new FoundPlugsComparer());
+        (await _link.ReadPlugAsync(plug)).ShouldBe(new PlugOutcome(true, "", 63.2, "PC plug"));
+        _service.Requests.OfType<ReadPlugRequest>().Single().Plug.ShouldBe(plug);
+        _service.FoundPlugs = [];
+        (await _link.FindPlugsAsync("192.168.1.41")).Message.ShouldBe("No plug answered.");
+        _service.Requests.OfType<FindPlugsRequest>().Last().Address.ShouldBe("192.168.1.41");
+    }
+
+    private sealed class FoundPlugsComparer : IEqualityComparer<FoundPlugsOutcome>
+    {
+        public bool Equals(FoundPlugsOutcome? x, FoundPlugsOutcome? y)
+            => x is not null && y is not null && x.Message == y.Message && x.Plugs.SequenceEqual(y.Plugs);
+
+        public int GetHashCode(FoundPlugsOutcome obj) => obj.Plugs.Count;
+    }
+
     /// <summary>Plan 0.9: AskAgainRequest answers as an ordinary HouseholdReply, over the real pipe, the same as every
     /// other household request — including a refusal such as not being signed in.</summary>
     [Fact]
