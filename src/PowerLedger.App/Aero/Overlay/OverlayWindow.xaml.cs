@@ -12,7 +12,8 @@ namespace PowerLedger.App.Aero;
 /// The glass watts overlay (Aero look design §5): a small pill, always on top and out of the taskbar and Alt Tab, with the
 /// live watts from <see cref="NowViewModel.Live"/>, changed in place once a second (a roll each reading kept the pill
 /// redrawing most of every second), and, when chosen, the last 30 seconds under a thin
-/// accent line; "No reading" while there is none. Right-click for its corner or Free (drag it anywhere), its opacity, the
+/// accent line; "No reading" while there is none. Under the watts, the app or two busiest right now (Plan AG,
+/// <see cref="NowViewModel.LiveApps"/>), in the pill's own height and width. Right-click for its corner or Free (drag it anywhere), its opacity, the
 /// sparkline and Close, each saved through <see cref="SettingsViewModel.Overlay"/>, the one channel it follows
 /// (<see cref="OverlayHost"/> shows and closes it). It is placed in pixels by <see cref="OverlayPlacement"/>, again when
 /// the displays, a work area or its DPI change, so it is never stranded off screen. The pill is the recipe's liquid glass
@@ -43,7 +44,8 @@ internal sealed partial class OverlayWindow : Window, IOverlay
             Closed += (_, _) => material?.Dispose();
         }
         Spark.Seconds = 30;
-        ShowLive();
+        ShowApps();
+        Row.SizeChanged += (_, _) => FitApps();
         now.PropertyChanged += OnNowChanged;
         Closed += (_, _) => now.PropertyChanged -= OnNowChanged;
         SourceInitialized += (_, _) => OnSource();
@@ -125,6 +127,7 @@ internal sealed partial class OverlayWindow : Window, IOverlay
     private void OnNowChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(NowViewModel.Live)) ShowLive();
+        else if (e.PropertyName == nameof(NowViewModel.LiveApps)) ShowApps();
     }
 
     private void ShowLive()
@@ -135,7 +138,70 @@ internal sealed partial class OverlayWindow : Window, IOverlay
         NoReading.Visibility = reading ? Visibility.Collapsed : Visibility.Visible;
         if (reading) Number.Set((int)Math.Round(Math.Max(0, live.Watts)), animate: false);
         Spark.Samples = live.Spark;
-        AutomationProperties.SetName(Glass, reading ? $"{Math.Round(Math.Max(0, live.Watts)):0} watts now" : "No reading");
+        var watts = reading ? $"{Math.Round(Math.Max(0, live.Watts)):0} watts now" : "No reading";
+        AutomationProperties.SetName(Glass, reading && _apps.Count > 0
+            ? watts + "; " + string.Join(", ", _apps.Select(app => $"{app.Name} {Whole(app.Watts)} watts"))
+            : watts);
+    }
+
+    /// <summary>An app under this draws next to nothing: not worth naming.</summary>
+    private const double MostlyIdle = 0.5;
+
+    /// <summary>The apps the line names (Plan AG): the busiest of the service's last look, at least half a watt each.</summary>
+    private IReadOnlyList<PowerLedger.Contracts.LiveApp> _apps = [];
+
+    /// <summary>The look's apps under the watts (Plan AG): the busiest two drawing half a watt or more, as the line has room
+    /// for them; none, and the line goes. It comes in with a fade, and changes in place from look to look, as the watts do.</summary>
+    private void ShowApps()
+    {
+        _apps = [.. _now.LiveApps.Where(app => app.Watts >= MostlyIdle).Take(2)];
+        var had = AppsLine.Visibility == Visibility.Visible;
+        var has = _apps.Count > 0;
+        var line = had ? LaidOutHeight(AppsLine) : 0;
+        AppsLine.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        FitApps();
+        if (had != has && IsVisible)
+        {
+            // The watts' row moves half the line's height as the line comes or goes: it glides there from where it was,
+            // a transform's travel, so nothing is laid out again on the way. Under reduced motion it is simply there.
+            var shift = (has ? LaidOutHeight(AppsLine) : line) / 2;
+            AeroMotion.Move(RowShift, TranslateTransform.YProperty, 0, AeroMotion.Toast, AeroMotion.Glide, from: has ? shift : -shift);
+            if (has) AeroMotion.Fade(TopApps, OpacityProperty, 1, AeroMotion.Hover, AeroMotion.Glide, from: 0);
+        }
+        ShowLive();
+    }
+
+    /// <summary>How tall <paramref name="element"/> lays itself out.</summary>
+    private static double LaidOutHeight(FrameworkElement element)
+    {
+        element.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return element.DesiredSize.Height;
+    }
+
+    /// <summary>Both apps when they fit side by side under the watts, else the busiest alone, ending in an ellipsis if even
+    /// its name is longer than the row.</summary>
+    private void FitApps()
+    {
+        if (_apps.Count == 0)
+        {
+            TopApps.Text = "";
+            return;
+        }
+        var both = string.Join(" · ", _apps.Select(Said));
+        var room = Row.ActualWidth - AppsLine.Margin.Left;
+        TopApps.Text = _apps.Count == 1 || room <= 0 || Written(both) <= room ? both : Said(_apps[0]);
+    }
+
+    private static string Said(PowerLedger.Contracts.LiveApp app) => $"{app.Name} {Whole(app.Watts)} W";
+
+    private static string Whole(double watts) => Math.Round(Math.Max(0, watts)).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+
+    /// <summary>How wide <paramref name="text"/> is written in the line's own font.</summary>
+    private double Written(string text)
+    {
+        var natural = new TextBlock { Text = text, FontFamily = TopApps.FontFamily, FontSize = TopApps.FontSize, FontWeight = TopApps.FontWeight };
+        natural.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return natural.DesiredSize.Width;
     }
 
     private void Place()

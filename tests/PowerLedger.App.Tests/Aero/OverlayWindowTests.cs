@@ -92,6 +92,79 @@ public class OverlayWindowTests
             }
         });
 
+    /// <summary>Plan AG: under the watts, the app or two busiest right now, by the service's last look, each with its watts,
+    /// in the kit's 58 high pill and no wider than the watts make it; a long name ends in an ellipsis, and with nothing busy
+    /// the line goes. A screen reader hears them after the watts.</summary>
+    [Theory]
+    [InlineData("Dark")]
+    [InlineData("Light")]
+    public void Under_the_watts_it_names_the_app_or_two_busiest_right_now(string themeName)
+        => UiHarness.OnUi(() =>
+        {
+            var theme = Enum.Parse<Theme>(themeName);
+            var link = new FakeLink();
+            var now = new NowViewModel(link, new FakeHistory(), UiThreads.Inline, new FakeTimeProvider(MidnightFixtures.Now), TimeZoneInfo.Utc, English, 0.4, () => { }, viewer: 7);
+            link.Connect(true);
+            link.Push(Frames.At(MidnightFixtures.Now.AddSeconds(-1), totalW: 48.2));
+            var window = Overlay(now, Settings(new FakeUiSettings()), theme, OverlaySettings.Default with { Enabled = true });
+            try
+            {
+                var line = UiHarness.Find<TextBlock>(window, t => t.Name == "TopApps")!;
+                line.IsVisible.ShouldBeFalse("no look yet");
+                var room = (FrameworkElement)window.Content;
+                var bare = room.ActualWidth;
+
+                link.Push(Frames.At(MidnightFixtures.Now, totalW: 48.2) with
+                {
+                    Apps =
+                    [
+                        new PowerLedger.Contracts.LiveApp(@"c:\program files\google\chrome\application\chrome.exe", "Google Chrome", null, 12.4, true, 7),
+                        new PowerLedger.Contracts.LiveApp("pkg:MSTeams_8wekyb3d8bbwe", "Microsoft Teams", null, 3.6, false, 7),
+                        new PowerLedger.Contracts.LiveApp(@"c:\tools\quiet.exe", "Quiet", null, 0.3, false, 7),
+                    ],
+                });
+                UiHarness.Pump(TimeSpan.FromMilliseconds(400));
+                window.UpdateLayout();
+                line.IsVisible.ShouldBeTrue();
+                line.Text.ShouldBe("Google Chrome 12 W", "two names this long don't fit beside each other: the busiest alone");
+                window.Reading.ShouldBe("48 watts now; Google Chrome 12 watts, Microsoft Teams 4 watts");
+                room.ActualHeight.ShouldBe(58, 0.5, "the kit's watts pill, 58 high, with the line under the watts");
+                room.ActualWidth.ShouldBe(bare, 0.5, "the line takes the width the watts make and no more");
+                AeroPages.Written(line).ShouldBeLessThanOrEqualTo(line.ActualWidth + 0.5);
+                Directory.CreateDirectory(UiHarness.Folder);
+                window.Background = new SolidColorBrush(theme == Theme.Dark ? Colors.Black : Color.FromRgb(0xE8, 0xEC, 0xF2));
+                window.UpdateLayout();
+                UiHarness.Render(window, (int)Math.Ceiling(window.ActualWidth), (int)Math.Ceiling(window.ActualHeight), $"aero-overlay-{themeName.ToLowerInvariant()}-apps.png");
+
+                link.Push(Frames.At(MidnightFixtures.Now.AddSeconds(4), totalW: 48.2) with
+                {
+                    Apps = [new PowerLedger.Contracts.LiveApp("code", "Code", null, 12.4, true, 7), new PowerLedger.Contracts.LiveApp("teams", "Teams", null, 3.6, false, 0)],
+                });
+                UiHarness.Pump(TimeSpan.FromMilliseconds(100));
+                window.UpdateLayout();
+                line.Text.ShouldBe("Code 12 W · Teams 4 W", "two short names fit");
+                room.ActualWidth.ShouldBe(bare, 0.5);
+
+                var longName = new string('x', 30) + " Helper for something";
+                link.Push(Frames.At(MidnightFixtures.Now.AddSeconds(4.5), totalW: 48.2) with { Apps = [new PowerLedger.Contracts.LiveApp("long", longName, null, 20, false, 7)] });
+                UiHarness.Pump(TimeSpan.FromMilliseconds(100));
+                window.UpdateLayout();
+                line.Text.ShouldBe(longName + " 20 W");
+                line.TextTrimming.ShouldBe(TextTrimming.CharacterEllipsis);
+                AeroPages.Written(line).ShouldBeGreaterThan(line.ActualWidth, "one name too long for the row ends in an ellipsis");
+                room.ActualWidth.ShouldBe(bare, 0.5);
+
+                link.Push(Frames.At(MidnightFixtures.Now.AddSeconds(5), totalW: 9.8) with { Apps = [] });
+                UiHarness.Pump(TimeSpan.FromMilliseconds(100));
+                line.IsVisible.ShouldBeFalse("nothing busy");
+                window.Reading.ShouldBe("10 watts now");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
     [Fact]
     public void Each_reading_rolls_the_number_to_the_new_watts()
         => UiHarness.OnUi(() =>
