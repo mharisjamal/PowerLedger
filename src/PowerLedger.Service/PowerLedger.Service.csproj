@@ -9,6 +9,9 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- The logo, so the service shows as PowerLedger in Task Manager and Services. -->
     <ApplicationIcon>..\..\assets\brand\PowerLedger.ico</ApplicationIcon>
+    <!-- The Network List Manager and the connection's cost are asked through their COM interfaces' vtables, which a service
+         compiled ahead of time needs (Plan AG). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
