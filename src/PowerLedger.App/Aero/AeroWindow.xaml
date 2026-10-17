@@ -273,8 +273,10 @@
 
                 <!-- The top bar, the mockup's: the search a glass capsule 360 wide (its words 20 in, the Ctrl K key a glass bubble
                      at its right), and at the right one glass capsule group, the bell, the overlay and the household bare on it
-                     between hairlines, as the mockup's Alerts, Overlay and Home; after Home, past one more hairline, the window's
-                     own minimise, maximise and close as small glyphs on the same glass. -->
+                     between hairlines, as the mockup's Alerts, Overlay and Home. At rest the group is the mockup's capsule, 236
+                     wide with its buttons centred (Plan AG); the window's own minimise, maximise and close wait in it at no width,
+                     and open at its left end, past a hairline, when the pointer comes onto it or the keyboard into it
+                     (AeroWindow.Capsule). -->
                 <Grid x:Name="TopBar" Visibility="{Binding IsSetup, Converter={StaticResource HiddenWhen}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="100*" MaxWidth="360" />
@@ -301,49 +303,55 @@
                             </Grid>
                         </Grid>
                     </aero:GlassPanel>
-                    <!-- One piece of the window's shape, one glass: the buttons on it are bare (A.CapBtn). -->
+                    <!-- One piece of the window's shape, one glass: the buttons on it are bare (A.CapBtn). The window's buttons are
+                         drawn where the left edge uncovers them, so they never slide under the pointer; folded, they are still in
+                         the tab order, and the keyboard reaching one opens them. -->
                     <aero:GlassPanel x:Name="TopGroup" Grid.Column="2" Style="{StaticResource A.TopPill}" Height="50" Padding="6,0">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Grid x:Name="BellPill">
-                                <Button x:Name="BellButton" Style="{StaticResource A.RoundCapBtn}" Click="BellClick" AutomationProperties.Name="Approvals and alerts" ToolTip="Approvals and alerts">
-                                    <aero:Icon Data="{StaticResource A.I.Bell}" Size="19" />
-                                </Button>
-                                <Ellipse x:Name="BellDot" Width="8" Height="8" Fill="{DynamicResource A.B.Accent}" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                         Margin="0,8,11,0" IsHitTestVisible="False" Visibility="Collapsed" />
-                            </Grid>
-                            <Border Style="{StaticResource A.GroupSep}" />
-                            <!-- The watts overlay (design §5): on or off, through Settings, where the overlay listens. -->
-                            <ToggleButton x:Name="OverlayButton" Style="{StaticResource A.CapToggle}"
-                                          Command="{Binding Settings.ToggleOverlay}" IsChecked="{Binding Settings.OverlaySection.Enabled, Mode=OneWay}" AutomationProperties.Name="Watts overlay" ToolTip="Show the watts over other windows">
-                                <aero:Icon Data="{StaticResource A.I.Overlay}" Size="19" />
-                            </ToggleButton>
-                            <Border Style="{StaticResource A.GroupSep}" />
-                            <Button x:Name="HouseholdButton" Style="{StaticResource A.CapBtn}" Padding="6,0,14,0" Click="HouseholdClick" AutomationProperties.Name="Household">
-                                <StackPanel Orientation="Horizontal">
-                                    <Grid Width="32" Height="32">
-                                        <Ellipse Fill="{DynamicResource A.B.Pill}" />
-                                        <aero:Icon Data="{StaticResource A.I.House}" Size="15" StrokeWidth="2.2" Foreground="{DynamicResource A.B.Ink}" />
-                                    </Grid>
-                                    <StackPanel Margin="8,0,0,0" VerticalAlignment="Center" Style="{StaticResource Wide}">
-                                        <!-- The mockup's two lines at 1.15. -->
-                                        <TextBlock Text="Home" FontSize="{DynamicResource A.T.Body}" FontWeight="SemiBold" LineHeight="16.1" LineStackingStrategy="BlockLineHeight" />
-                                        <TextBlock x:Name="HouseholdLine" FontSize="11.5" Foreground="{DynamicResource A.B.HomeSub}" LineHeight="13.2" LineStackingStrategy="BlockLineHeight" />
-                                    </StackPanel>
+                        <DockPanel VerticalAlignment="Center">
+                            <Grid x:Name="WindowButtons" DockPanel.Dock="Left" Width="0" Opacity="0" ClipToBounds="True" WindowChrome.IsHitTestVisibleInChrome="True">
+                                <StackPanel x:Name="WindowButtonsRow" Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource A.WindowBtn}" Click="MinimizeClick" ToolTip="Minimize" AutomationProperties.Name="Minimize">
+                                        <aero:Icon Data="{StaticResource A.I.Minimize}" Size="19" />
+                                    </Button>
+                                    <Button x:Name="MaximizeButton" Style="{StaticResource A.WindowBtn}" Click="MaximizeClick" ToolTip="Maximize" AutomationProperties.Name="Maximize">
+                                        <aero:Icon x:Name="MaximizeIcon" Data="{StaticResource A.I.Maximize}" Size="19" />
+                                    </Button>
+                                    <Button Style="{StaticResource A.WindowBtn}" Click="CloseClick" ToolTip="Close to the tray" AutomationProperties.Name="Close">
+                                        <aero:Icon Data="{StaticResource A.I.Close}" Size="19" />
+                                    </Button>
+                                    <Border Style="{StaticResource A.GroupSep}" />
                                 </StackPanel>
-                            </Button>
-                            <Border Style="{StaticResource A.GroupSep}" />
-                            <StackPanel x:Name="WindowButtons" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
-                                <Button Style="{StaticResource A.WindowBtn}" Click="MinimizeClick" ToolTip="Minimize" AutomationProperties.Name="Minimize">
-                                    <aero:Icon Data="{StaticResource A.I.Minimize}" Size="13" />
-                                </Button>
-                                <Button x:Name="MaximizeButton" Style="{StaticResource A.WindowBtn}" Click="MaximizeClick" ToolTip="Maximize" AutomationProperties.Name="Maximize">
-                                    <aero:Icon x:Name="MaximizeIcon" Data="{StaticResource A.I.Maximize}" Size="13" StrokeWidth="1.8" />
-                                </Button>
-                                <Button Style="{StaticResource A.WindowBtn}" Click="CloseClick" ToolTip="Close to the tray" AutomationProperties.Name="Close">
-                                    <aero:Icon Data="{StaticResource A.I.Close}" Size="13" />
+                            </Grid>
+                            <StackPanel x:Name="Tools" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Grid x:Name="BellPill">
+                                    <Button x:Name="BellButton" Style="{StaticResource A.RoundCapBtn}" Click="BellClick" AutomationProperties.Name="Approvals and alerts" ToolTip="Approvals and alerts">
+                                        <aero:Icon Data="{StaticResource A.I.Bell}" Size="19" />
+                                    </Button>
+                                    <Ellipse x:Name="BellDot" Width="8" Height="8" Fill="{DynamicResource A.B.Accent}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                             Margin="0,8,11,0" IsHitTestVisible="False" Visibility="Collapsed" />
+                                </Grid>
+                                <Border Style="{StaticResource A.GroupSep}" />
+                                <!-- The watts overlay (design §5): on or off, through Settings, where the overlay listens. -->
+                                <ToggleButton x:Name="OverlayButton" Style="{StaticResource A.CapToggle}"
+                                              Command="{Binding Settings.ToggleOverlay}" IsChecked="{Binding Settings.OverlaySection.Enabled, Mode=OneWay}" AutomationProperties.Name="Watts overlay" ToolTip="Show the watts over other windows">
+                                    <aero:Icon Data="{StaticResource A.I.Overlay}" Size="19" />
+                                </ToggleButton>
+                                <Border Style="{StaticResource A.GroupSep}" />
+                                <Button x:Name="HouseholdButton" Style="{StaticResource A.CapBtn}" Padding="6,0,14,0" Click="HouseholdClick" AutomationProperties.Name="Household">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Grid Width="32" Height="32">
+                                            <Ellipse Fill="{DynamicResource A.B.Pill}" />
+                                            <aero:Icon Data="{StaticResource A.I.House}" Size="15" StrokeWidth="2.2" Foreground="{DynamicResource A.B.Ink}" />
+                                        </Grid>
+                                        <StackPanel Margin="8,0,0,0" VerticalAlignment="Center" Style="{StaticResource Wide}">
+                                            <!-- The mockup's two lines at 1.15. -->
+                                            <TextBlock Text="Home" FontSize="{DynamicResource A.T.Body}" FontWeight="SemiBold" LineHeight="16.1" LineStackingStrategy="BlockLineHeight" />
+                                            <TextBlock x:Name="HouseholdLine" FontSize="11.5" Foreground="{DynamicResource A.B.HomeSub}" LineHeight="13.2" LineStackingStrategy="BlockLineHeight" />
+                                        </StackPanel>
+                                    </StackPanel>
                                 </Button>
                             </StackPanel>
-                        </StackPanel>
+                        </DockPanel>
                     </aero:GlassPanel>
                 </Grid>
 

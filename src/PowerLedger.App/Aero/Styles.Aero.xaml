@@ -244,10 +244,10 @@
         <Setter Property="Height" Value="40" />
         <Setter Property="Padding" Value="0" />
     </Style>
-    <!-- The window's own minimise, maximise and close (0.10.9): compact glyphs bare on the top bar's capsule, after Home
-         past a hairline, the mockup's 40 high, narrower than its icon buttons so the group still reads as its capsule. -->
+    <!-- The window's own minimise, maximise and close (Plan AG): bare on the top bar's capsule as the mockup's own buttons
+         are there (44 by 40, their glyphs at its icons' 19), at the capsule's left end while it is open for them. -->
     <Style x:Key="A.WindowBtn" TargetType="ButtonBase" BasedOn="{StaticResource A.CapBtn}">
-        <Setter Property="Width" Value="34" />
+        <Setter Property="Width" Value="44" />
         <Setter Property="Height" Value="40" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Foreground" Value="{DynamicResource A.B.NavText}" />

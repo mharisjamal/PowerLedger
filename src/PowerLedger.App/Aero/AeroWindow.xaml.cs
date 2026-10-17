@@ -71,6 +71,7 @@ internal partial class AeroWindow : Window, IShellWindow
         ShowPcs();
         ShowBell();
         StartGrabBar();
+        StartCapsule();
         // Nothing in the shell changes until the window shows: a switch whose new window fails to show puts the page back
         // as it was, which a window that had already mapped it here would have changed under it (as MidnightWindow).
         shell.PropertyChanged += OnShellChanged;
@@ -90,6 +91,7 @@ internal partial class AeroWindow : Window, IShellWindow
             shell.Breakdown.ReadsApps = true;   // the other looks' History lists the apps again (Plan AE)
             _problemTimer.Stop();
             _toastTimer?.Stop();
+            _fold?.Stop();
             StopIntroVideo();
             _backdrop.Dispose();
             _glass.Dispose();
@@ -252,6 +254,7 @@ internal partial class AeroWindow : Window, IShellWindow
         var narrow = ActualWidth > 0 && ActualWidth < NarrowBelow;
         SideColumn.Width = new GridLength(narrow ? SideNarrow : SideWide);
         Side.Padding = narrow ? new Thickness(9, 24, 9, 24) : new Thickness(14, 24, 14, 24);   // the mockup's padding
+        FitCapsule(narrow);
         Dispatcher.BeginInvoke(() => MovePill(animate: false), DispatcherPriority.Loaded);
     }
 

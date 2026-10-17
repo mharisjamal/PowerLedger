@@ -255,8 +255,8 @@ public class AeroShellTests
                 element.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
                 names.Add(AutomationProperties.GetName((DependencyObject)Keyboard.FocusedElement));
             }
-            names.Take(11).ShouldBe(["This PC", "Laptop-2", "Service", "Search history", "Approvals and alerts", "Watts overlay", "Household", "Minimize", "Maximize", "Close", "Open report"],
-                "a group of pages is one stop, as a radio group is; then the PCs, the service, the top bar with the window's buttons, and the page");
+            names.Take(11).ShouldBe(["This PC", "Laptop-2", "Service", "Search history", "Minimize", "Maximize", "Close", "Approvals and alerts", "Watts overlay", "Household", "Open report"],
+                "a group of pages is one stop, as a radio group is; then the PCs, the service, the top bar with the window's buttons at its capsule's left end, and the page");
         });
     }
 

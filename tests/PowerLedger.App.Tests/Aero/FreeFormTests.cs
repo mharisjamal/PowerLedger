@@ -224,7 +224,14 @@ public class FreeFormWindowTests
             Holds(Middle(window, "Side")).ShouldBeTrue("the sidebar");
             Holds(Middle(window, "SearchGlass")).ShouldBeTrue("the search pill");
             Holds(Middle(window, "BellPill")).ShouldBeTrue("the bell, on the top bar's glass group");
-            Holds(Middle(window, "MaximizeButton")).ShouldBeTrue("a caption button, on the window buttons' group");
+            // Plan AG: the window's buttons open on the capsule while the pointer is on it.
+            ((UIElement)window.FindName("TopGroup")).RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0)
+            {
+                RoutedEvent = System.Windows.Input.Mouse.MouseEnterEvent,
+            });
+            UiHarness.Pump(TimeSpan.FromMilliseconds(300));
+            window.UpdateLayout();
+            Holds(Middle(window, "MaximizeButton")).ShouldBeTrue("a caption button, on the top bar's capsule once it opens");
             Holds(new Point(5, 5)).ShouldBeFalse("the window's corner, outside every surface");
             var side = (FrameworkElement)window.FindName("Side");
             var sideRight = side.TranslatePoint(new Point(side.ActualWidth, 0), window).X;

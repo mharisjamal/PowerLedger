@@ -114,6 +114,9 @@ public static class AeroMotion
     public const double PieRise = 900;
     public const double PieStagger = 140;
     public const double Menu = 380;
+
+    /// <summary>The top bar's capsule opening for the window's buttons, on the spring (Plan AG); it folds on the glide.</summary>
+    public const double Capsule = 420;
     public const double Modal = 550;
     public const double Scrim = 350;
     public const double Toast = 500;
