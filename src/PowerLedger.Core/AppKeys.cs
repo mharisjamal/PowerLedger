@@ -91,7 +91,10 @@ public static partial class AppKeys
 /// <param name="Name">What the App shows.</param>
 /// <param name="Path">The image the App takes the icon from; null for the special keys and when there is none.</param>
 /// <param name="User">Who ran it (<see cref="AppUsers"/>): the machine for Windows, services and the special keys.</param>
-public sealed record AppHourRow(string Key, string Name, string? Path, double CpuWh, double GpuWh, double RunSeconds, double FrontSeconds, int User = AppUsers.Machine);
+/// <param name="AwayWh">The part of its energy given while nobody was at the PC (storage version 7, Plan AG): the user idle,
+/// the session locked or the display off; none for a row from before.</param>
+public sealed record AppHourRow(
+    string Key, string Name, string? Path, double CpuWh, double GpuWh, double RunSeconds, double FrontSeconds, int User = AppUsers.Machine, double AwayWh = 0);
 
 /// <summary>
 /// Who ran an app, as the Apps page tags it (review item 10): a number from the person's Windows account (a hash of its

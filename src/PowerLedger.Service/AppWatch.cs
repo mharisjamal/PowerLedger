@@ -101,12 +101,22 @@ internal sealed class AppWatch(
     }
 
     /// <summary>
+    /// Nobody is at the PC (Plan AG): the session is locked, the display is off, or no one has touched it for the idle
+    /// threshold, however busy the PC is. That last is not the reading's own idle, which also needs the PC doing nothing:
+    /// an app keeping the PC busy while its user is away is what the away figures are for. Idle time no App reports, as
+    /// with the App closed, comes in as nought, so the user counts as there unless the session is locked or the display off.
+    /// </summary>
+    public static bool NobodyAt(Sample sample, double idleThresholdSeconds)
+        => sample.SessionLocked || !sample.DisplayOn || (double.IsFinite(sample.UserIdleSeconds) && sample.UserIdleSeconds >= idleThresholdSeconds);
+
+    /// <summary>
     /// Books one tick: <paramref name="reading"/>'s processor and graphics energy, integrated with the gap threshold the
     /// rollups fold its minute with (nought for a tick that reaches back across a sleep). Its resting part goes to idle at
     /// once and its time in front to the app in front; the rest waits for the look that ends the pool. A gap books nothing
-    /// and takes a look at once, so the next tick's work starts afresh.
+    /// and takes a look at once, so the next tick's work starts afresh. A tick with nobody at the PC
+    /// (<paramref name="away"/>, <see cref="NobodyAt"/>) also counts what each app is given of it as away (Plan AG).
     /// </summary>
-    public void Observe(Reading reading, Sample sample, double gapSeconds)
+    public void Observe(Reading reading, Sample sample, double gapSeconds, bool away = false)
     {
         var energy = EnergyIntegrator.Integrate(reading, gapSeconds);
         var seconds = energy.OnSeconds;
@@ -123,13 +133,18 @@ internal sealed class AppWatch(
             var gpuWh = Positive(energy.GpuWh);
             var idleCpu = Math.Min(cpuWh, rest.Cpu * hours);
             var idleGpu = Math.Min(gpuWh, rest.Gpu * hours);
-            Add(hour, AppKeys.Idle, idleCpu, idleGpu);
+            Add(hour, AppKeys.Idle, idleCpu, idleGpu, away ? idleCpu + idleGpu : 0);
             var working = cpuWh - idleCpu;
             var pool = PoolOf(hour);
             pool.Working += working;
             pool.Graphics += sample.IGpuW is { } graphics && double.IsFinite(graphics) ? Math.Min(working, Positive(graphics - rest.IGpu) * hours) : 0;
             pool.Card += gpuWh - idleGpu;
             pool.Seconds += seconds;
+            if (away)
+            {
+                pool.AwayWorking += working;
+                pool.AwayCard += gpuWh - idleGpu;
+            }
             _pooledSeconds += seconds;
             Front(hour, seconds);
         }
@@ -180,36 +195,36 @@ internal sealed class AppWatch(
             var hour = pool.Hour;
             if (!looked)
             {
-                Add(hour, AppKeys.Other, pool.Working, pool.Card);
+                Share(pool, AppKeys.Other, pool.Working, pool.Card);
                 continue;
             }
             var energy = new TickEnergy(pool.Working, pool.Card, pool.Seconds, pool.Graphics > 0 ? pool.Graphics * 3600 / pool.Seconds : null);
             var split = AppSplit.Of(energy, default, work, card, graphics);
-            Add(hour, AppKeys.Idle, split.IdleCpuWh, split.IdleGpuWh);
+            Share(pool, AppKeys.Idle, split.IdleCpuWh, split.IdleGpuWh);
             if (excess is { } above && split.ProcessorWh > 0)
             {
                 // Power above rest goes to work above rest (Plan AF): the processor's working part by each app's work above
                 // its quiet rate, and the drivers' and closed programs' by theirs.
                 var processorWh = split.ProcessorWh;
-                Add(hour, AppKeys.Windows, processorWh * above.Drivers / above.Total, split.KernelGpuWh);
-                Add(hour, AppKeys.Closed, split.GraphicsClosedCpuWh + (processorWh * above.Closed / above.Total), split.ClosedGpuWh);
+                Share(pool, AppKeys.Windows, processorWh * above.Drivers / above.Total, split.KernelGpuWh);
+                Share(pool, AppKeys.Closed, split.GraphicsClosedCpuWh + (processorWh * above.Closed / above.Total), split.ClosedGpuWh);
                 foreach (var group in _groups.Values)
                 {
-                    if (group.Weight > 0) Give(group.Process, hour, processorWh * group.Weight / above.Total, 0);
+                    if (group.Weight > 0) Give(group.Process, pool, processorWh * group.Weight / above.Total, 0);
                 }
                 foreach (var process in _live)
                 {
-                    Give(process, hour, 0, process.CycleDelta * split.GpuWhPerCycle);
+                    Give(process, pool, 0, process.CycleDelta * split.GpuWhPerCycle);
                     TotalsOf(process, hour).Run(_looks, pool.Seconds);
                 }
             }
             else
             {
-                Add(hour, AppKeys.Windows, split.KernelCpuWh, split.KernelGpuWh);
-                Add(hour, AppKeys.Closed, split.ClosedCpuWh, split.ClosedGpuWh);
+                Share(pool, AppKeys.Windows, split.KernelCpuWh, split.KernelGpuWh);
+                Share(pool, AppKeys.Closed, split.ClosedCpuWh, split.ClosedGpuWh);
                 foreach (var process in _live)
                 {
-                    Give(process, hour, process.CycleDelta * split.CpuWhPerCycle, process.CycleDelta * split.GpuWhPerCycle);
+                    Give(process, pool, process.CycleDelta * split.CpuWhPerCycle, process.CycleDelta * split.GpuWhPerCycle);
                     TotalsOf(process, hour).Run(_looks, pool.Seconds);
                 }
             }
@@ -218,7 +233,7 @@ internal sealed class AppWatch(
                 foreach (var (pid, time) in Each(byProcess))
                 {
                     if (!_tracked.TryGetValue(pid, out var process)) continue;      // closed since: counted as closed
-                    Give(process, hour,
+                    Give(process, pool,
                         (split.GraphicsByLoadEngines ? time.ProcessorLoad : time.ProcessorAny) * split.CpuWhPerGraphicsTime,
                         (split.CardByLoadEngines ? time.CardLoad : time.CardAny) * split.GpuWhPerCardTime);
                 }
@@ -230,14 +245,19 @@ internal sealed class AppWatch(
         _poolQuiet = true;
     }
 
-    /// <summary>A process's share of a pool, to its app's totals for the hour, and to what its app was given in the look.</summary>
-    private void Give(Tracked process, AppHour hour, double cpuWh, double gpuWh)
+    /// <summary>A process's share of a pool, to its app's totals for the hour, and to what its app was given in the look;
+    /// the pool's away share of it counts as away too (Plan AG).</summary>
+    private void Give(Tracked process, Pool pool, double cpuWh, double gpuWh)
     {
-        var app = TotalsOf(process, hour);
+        var app = TotalsOf(process, pool.Hour);
         app.CpuWh += cpuWh;
         app.GpuWh += gpuWh;
+        app.AwayWh += pool.Away(cpuWh, gpuWh);
         if (cpuWh != 0 || gpuWh != 0) GivenTo(app).Wh += cpuWh + gpuWh;
     }
+
+    /// <summary>A special key's share of a pool, its away share with it.</summary>
+    private static void Share(Pool pool, string key, double cpuWh, double gpuWh) => Add(pool.Hour, key, cpuWh, gpuWh, pool.Away(cpuWh, gpuWh));
 
     /// <summary>What <paramref name="app"/>'s app has been given since the last look that split a pool, made the first time
     /// it is given anything or holds the window in front; the app's totals of the newest hour stand for it.</summary>
@@ -498,12 +518,14 @@ internal sealed class AppWatch(
         static bool Quiet(double? load) => load is not { } l || (double.IsFinite(l) && l < RestingWatts.QuietLoad);
     }
 
-    private static void Add(AppHour hour, string key, double cpuWh, double gpuWh)
+    /// <summary>Energy to a special key's totals for the hour, <paramref name="awayWh"/> of it given while nobody was at the PC.</summary>
+    private static void Add(AppHour hour, string key, double cpuWh, double gpuWh, double awayWh)
     {
         if (cpuWh <= 0 && gpuWh <= 0) return;
         var app = hour.For(key, null);
         app.CpuWh += cpuWh;
         app.GpuWh += gpuWh;
+        app.AwayWh += awayWh;
     }
 
     /// <summary>The hour a tick counts in, by its timestamp as the hour rows have it, read back from storage the first time
@@ -556,7 +578,8 @@ internal sealed class AppWatch(
     }
 
     /// <summary>One hour's ticks since the last look, their resting part taken out: the processor's working energy, the
-    /// part of it the processor's graphics drew on their rail, the cards' working energy, and how long the ticks ran.</summary>
+    /// part of it the processor's graphics drew on their rail, the cards' working energy, and how long the ticks ran; and
+    /// the processor's and the cards' working energy of the ticks with nobody at the PC (Plan AG).</summary>
     private sealed class Pool(AppHour hour)
     {
         public AppHour Hour { get; } = hour;
@@ -564,6 +587,14 @@ internal sealed class AppWatch(
         public double Graphics;
         public double Card;
         public double Seconds;
+        public double AwayWorking;
+        public double AwayCard;
+
+        /// <summary>The part of a share of the pool drawn while nobody was at the PC: of a share of the processor's working
+        /// energy, the pool's own part of it, and so for the cards'. A look splits the pool by the work of its whole time, so
+        /// each app is given that part of its share; together they come to the pool's away energy.</summary>
+        public double Away(double cpuWh, double gpuWh)
+            => (Working > 0 ? cpuWh * Math.Clamp(AwayWorking / Working, 0, 1) : 0) + (Card > 0 ? gpuWh * Math.Clamp(AwayCard / Card, 0, 1) : 0);
     }
 
     private static readonly (int User, string Key) DriversKey = (AppUsers.Machine, "::drivers");

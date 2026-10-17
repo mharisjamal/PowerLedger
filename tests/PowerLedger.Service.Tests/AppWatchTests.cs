@@ -37,8 +37,8 @@ public sealed class AppWatchTests : IDisposable
     }, lookEvery ?? TimeSpan.Zero, AppNames.Inline(_processes.DisplayName));
 
     private void Tick(AppWatch watch, DateTimeOffset at, double cpuW = 3600, double gpuW = 0, GraphicsWork? graphics = null, double? igpuW = null,
-        double load = 0.5, double gapSeconds = 60)
-        => watch.Observe(Reading(at, cpuW, gpuW, load), Sample(at, load, graphics, igpuW), gapSeconds);
+        double load = 0.5, double gapSeconds = 60, bool away = false)
+        => watch.Observe(Reading(at, cpuW, gpuW, load), Sample(at, load, graphics, igpuW), gapSeconds, away);
 
     private Dictionary<string, AppHourRow> Stored(DateTimeOffset hour)
         => new AppHoursRepository(_database.Db).ReadHour(hour).ToDictionary(row => row.Key);
@@ -449,6 +449,54 @@ public sealed class AppWatchTests : IDisposable
         watch.Write();
         Stored(Nine)[deep.ToLowerInvariant()].CpuWh.ShouldBe(2 / 3.0, 1e-12);
     }
+
+    /// <summary>Plan AG: what each app is given while nobody is at the PC also counts as away, idle's resting part tick by
+    /// tick among them, so an hour's away figures add up to the processor and graphics energy of its away ticks.</summary>
+    [Fact]
+    public void What_each_app_is_given_while_nobody_is_at_the_pc_also_counts_as_away()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        for (var s = 1; s <= 120; s++) Tick(watch, Nine.AddSeconds(s), cpuW: 2, load: 0.01, away: s > 60);   // a resting draw to learn
+        watch.Write();
+        var quiet = Stored(Nine);
+        quiet.Values.Sum(row => row.AwayWh).ShouldBe(60 * 2 / 3600.0, 1e-12);
+
+        Tick(watch, Nine.AddSeconds(121), cpuW: 3600, gpuW: 1800, away: true);
+        Tick(watch, Nine.AddSeconds(122), cpuW: 3600, gpuW: 1800);
+        watch.Write();
+        var rows = Stored(Nine);
+        var chrome = rows[Chrome];
+        (chrome.AwayWh - quiet[Chrome].AwayWh).ShouldBe((chrome.CpuWh + chrome.GpuWh - quiet[Chrome].CpuWh - quiet[Chrome].GpuWh) / 2, 1e-12);
+        (rows[AppKeys.Idle].AwayWh - quiet[AppKeys.Idle].AwayWh).ShouldBe(2 / 3600.0, 1e-12);
+        rows.Values.Sum(row => row.AwayWh).ShouldBe((60 * 2 / 3600.0) + 1.5, 1e-12);   // the away tick's watt-hour and a half
+    }
+
+    /// <summary>Ticks pooled for one look give each app the share of its energy the pool drew while nobody was there.</summary>
+    [Fact]
+    public void Ticks_pooled_for_one_look_give_each_app_the_away_share_of_its_energy()
+    {
+        _processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: ChromePath), 600, 600);
+        _processes.Add(new FakeProcesses.Fake(300, "game.exe", path: @"D:\Games\game.exe"), 400, 400);
+        using var watch = Watch(AppWatch.LookEvery);
+        watch.Start();
+        for (var s = 1; s <= 5; s++) Tick(watch, Nine.AddSeconds(s), cpuW: 3600 * s, away: s >= 4);   // 9 of the 15 Wh away
+        watch.Write();
+        var rows = Stored(Nine);
+        rows[Chrome].CpuWh.ShouldBe(9, 1e-12);
+        rows[Chrome].AwayWh.ShouldBe(9 * 9 / 15.0, 1e-12);
+        rows[@"d:\games\game.exe"].AwayWh.ShouldBe(6 * 9 / 15.0, 1e-12);
+    }
+
+    [Theory]
+    [InlineData(false, true, 0, false)]
+    [InlineData(true, true, 0, true)]                               // the session locked
+    [InlineData(false, false, 0, true)]                             // the display off
+    [InlineData(false, true, 300, true)]                            // no input for the idle threshold, however busy the PC
+    [InlineData(false, true, 299, false)]
+    public void Nobody_is_at_the_pc_while_the_session_is_locked_the_display_off_or_the_user_idle_past_the_threshold(bool locked, bool displayOn, double idle, bool away)
+        => AppWatch.NobodyAt(Sample(Nine) with { SessionLocked = locked, DisplayOn = displayOn, UserIdleSeconds = idle }, 300).ShouldBe(away);
 
     [Fact]
     public void A_process_is_opened_once_for_its_image_however_long_it_runs()

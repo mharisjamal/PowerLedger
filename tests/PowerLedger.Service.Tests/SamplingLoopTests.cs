@@ -222,6 +222,38 @@ public class SamplingLoopTests
         loop.Board.Status.ShouldNotBeNull().Last.ShouldNotBeNull().Apps.ShouldBeNull();
     }
 
+    /// <summary>Plan AG: ticks with nobody at the PC (the session locked, the display off, or the user idle for the idle
+    /// threshold however busy the PC) book their apps' energy as away too; a user idle under the threshold is still there.</summary>
+    [Fact]
+    public async Task Ticks_with_nobody_at_the_pc_book_their_apps_energy_as_away()
+    {
+        using var t = new TestDatabase();
+        var processes = new FakeProcesses();
+        processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: @"C:\Program Files\Chrome\chrome.exe"), 600, 600);
+        Sample Script(DateTimeOffset ts, double delta)
+        {
+            var sample = Samples.At(ts, delta, cpuW: 8, cpuLoad: 0.4);
+            return (((int)Math.Round((ts - Start).TotalSeconds) - 1) / 10) switch
+            {
+                1 => sample with { SessionLocked = true },
+                2 => sample with { DisplayOn = false },
+                3 => sample with { UserIdleSeconds = 400 },         // the default threshold is 300 s
+                4 => sample with { UserIdleSeconds = 100 },
+                _ => sample,
+            };
+        }
+        await using (var loop = new Harness(t, makeSet: _ => new FakeSensorSet(Script), processes: () => processes))
+        {
+            await loop.StartAsync();
+            await loop.Ticks(60);                                   // ten seconds each: there, locked, dark, away, idle a little, there
+            await loop.StopAsync();
+        }
+        var rows = new AppHoursRepository(t.Db).ReadHour(Start.AddMinutes(-55));
+        var used = rows.Sum(row => row.CpuWh + row.GpuWh);
+        used.ShouldBeGreaterThan(0);
+        rows.Sum(row => row.AwayWh).ShouldBe(used / 2, 1e-9);
+    }
+
     /// <summary>Review item 13: a resume that arrives without its suspend opens no session, so the rollups count the tick
     /// after it as awake; the apps must count it too, the same wake deciding both.</summary>
     [Fact]

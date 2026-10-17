@@ -315,8 +315,9 @@ internal sealed class SamplingLoop : BackgroundService
     /// <summary>
     /// Books the tick's processor and graphics energy to the apps, with the gap threshold the rollups fold its minute with: a
     /// tick the machine woke within is a gap whatever its length (<see cref="Wakes"/>), the wake being the start of a resume
-    /// session as the rollups take it (review item 13), so an hour's apps add up to its hour row. A failure here costs the
-    /// apps that tick and never the reading, which is buffered already.
+    /// session as the rollups take it (review item 13), so an hour's apps add up to its hour row. A tick with nobody at the
+    /// PC, by the idle threshold in force, is booked as away too (Plan AG). A failure here costs the apps that tick and never
+    /// the reading, which is buffered already.
     /// </summary>
     private void ObserveApps(Reading reading, Sample sample)
     {
@@ -324,7 +325,7 @@ internal sealed class SamplingLoop : BackgroundService
         try
         {
             var asleep = _lastWake is { } woke && Wakes.Within(woke, reading);
-            _apps.Observe(reading, sample, asleep ? 0 : GapThreshold);
+            _apps.Observe(reading, sample, asleep ? 0 : GapThreshold, AppWatch.NobodyAt(sample, _settings.IdleThresholdSeconds));
             _appFailures = 0;
         }
         catch (Exception error)
