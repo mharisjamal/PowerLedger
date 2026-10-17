@@ -58,7 +58,7 @@ public sealed class MachineSensors : IDisposable
         var railCheck = PlatformRailCheck.Machine;
         List<ISensorSource> sources =
         [
-            new EnergyMeterSource(railCheck, note),
+            AmdCheckedMeter.Around(new EnergyMeterSource(railCheck, note), note),   // on AMD, checked against AMD's driver
             .. NvidiaAndTheRest(engineWork),
             new BatterySource(),
             new UpsSource(),

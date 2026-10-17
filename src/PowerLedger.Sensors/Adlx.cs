@@ -21,7 +21,7 @@ internal sealed unsafe class Adlx : IAmdGpu
     private const int Terminated = 7, InvalidObject = 10, OrphanObjects = 11;
 
     /// <summary>ADLX_GPU_TYPE: GPUTYPE_UNDEFINED is 0, GPUTYPE_INTEGRATED 1, GPUTYPE_DISCRETE 2.</summary>
-    private const int Discrete = 2;
+    private const int Integrated = 1, Discrete = 2;
 
     // IADLXInterface: Acquire, Release, QueryInterface. Every interface but IADLXSystem starts with these three.
     private const int Release = 1;
@@ -79,19 +79,20 @@ internal sealed unsafe class Adlx : IAmdGpu
 
     public string? DeviceId { get; }
 
-    /// <summary>ADLX on this machine, opened on its first discrete Radeon. Never throws.</summary>
-    public static AmdOpening Open() => Open(Environment.Is64BitProcess);
+    /// <summary>ADLX on this machine, opened on its first discrete Radeon, or on the processor's own graphics. Never throws.</summary>
+    public static AmdOpening Open(AmdGraphics graphics = AmdGraphics.Discrete) => Open(Environment.Is64BitProcess, graphics);
 
     /// <summary>Test seam: a 32-bit process never loads ADLX, which PowerLedger reads only as amdadlx64.dll.</summary>
-    internal static AmdOpening Open(bool is64BitProcess)
+    internal static AmdOpening Open(bool is64BitProcess, AmdGraphics graphics = AmdGraphics.Discrete)
         => Bitness.SixtyFourBitOnly("AMD's ADLX", is64BitProcess) is { } reason
             ? new AmdOpening(AmdLibrary.NotInstalled, null, reason)
             : AdlxLibrary.Installed is { } library
-            ? Open(library)
+            ? Open(library, graphics)
             : new AmdOpening(AmdLibrary.NotInstalled, null, "AMD's ADLX library is not installed");
 
-    /// <summary>Test seam: any ADLX library, real or faked.</summary>
-    internal static AmdOpening Open(AdlxLibrary library)
+    /// <summary>Test seam: any ADLX library, real or faked. The processor's graphics are read for the figure AMD's driver
+    /// gives for them, which on an AMD processor's graphics is the check on its package rail (<see cref="AmdPackageCheck"/>).</summary>
+    internal static AmdOpening Open(AdlxLibrary library, AmdGraphics graphics = AmdGraphics.Discrete)
     {
         var started = library.Join(out var system);
         if (!Succeeded(started) || system == 0) return WouldNotStart($"ADLX would not start (result {started})");
@@ -105,8 +106,8 @@ internal sealed unsafe class Adlx : IAmdGpu
             var listed = Ask(system, GetGpus, out list);
             if (!Succeeded(listed) || list == 0) return WouldNotStart($"ADLX would not list the graphics cards (result {listed})");
 
-            gpu = FirstDiscrete(list, out var deviceId);
-            if (gpu == 0) return new AmdOpening(AmdLibrary.NoDiscreteGpu, null, "no AMD discrete GPU");
+            gpu = First(list, graphics is AmdGraphics.Processor ? Integrated : Discrete, out var deviceId);
+            if (gpu == 0) return new AmdOpening(AmdLibrary.NoSuchGpu, null, NoneFound(graphics));
 
             var opened = Ask(system, GetPerformanceMonitoringServices, out services);
             if (!Succeeded(opened) || services == 0) return WouldNotStart($"ADLX would not open performance monitoring (result {opened})");
@@ -166,15 +167,20 @@ internal sealed unsafe class Adlx : IAmdGpu
 
     private static AmdOpening WouldNotStart(string reason) => new(AmdLibrary.WouldNotStart, null, reason);
 
-    /// <summary>The first card ADLX calls discrete. Graphics inside the processor are released and passed over, because
-    /// the processor's own package reading already covers what they draw.</summary>
-    private static nint FirstDiscrete(nint list, out string? deviceId)
+    /// <summary>Why there is nothing to read, in the words the status screen shows.</summary>
+    internal static string NoneFound(AmdGraphics graphics)
+        => graphics is AmdGraphics.Processor ? "no AMD processor graphics" : "no AMD discrete GPU";
+
+    /// <summary>The first card ADLX calls discrete, or the first graphics it calls integrated, as asked. For a discrete card,
+    /// graphics inside the processor are released and passed over, because the processor's own package reading already
+    /// covers what they draw.</summary>
+    private static nint First(nint list, int wanted, out string? deviceId)
     {
         deviceId = null;
         for (var index = Count(list, Begin); index < Count(list, End); index++)
         {
             if (!Succeeded(AskAt(list, AtGpuList, index, out var gpu)) || gpu == 0) continue;
-            if (Succeeded(AskInt(gpu, GpuType, out var type)) && type == Discrete)
+            if (Succeeded(AskInt(gpu, GpuType, out var type)) && type == wanted)
             {
                 if (Succeeded(AskText(gpu, PnpString, out var pnp))) deviceId = pnp;
                 return gpu;

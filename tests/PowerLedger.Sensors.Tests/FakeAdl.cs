@@ -31,6 +31,9 @@ internal sealed class FakeAdlAdapter
 
     /// <summary>ADL_PMLOG_ASIC_POWER in whole watts, or null where the card does not report it.</summary>
     public int? ChipWatts { get; set; }
+
+    /// <summary>ADL_PMLOG_SSPAIRED_ASICPOWER, "apuPower", in whole watts, or null where the processor does not report it.</summary>
+    public int? ApuWatts { get; set; }
 }
 
 /// <summary>
@@ -158,6 +161,7 @@ internal sealed unsafe class FakeAdl : IDisposable
         var bytes = (byte*)log;
         Write(bytes, 0, 2052);
         Sensor(bytes, 23, card.ChipWatts);
+        Sensor(bytes, 46, card.ApuWatts);
         Sensor(bytes, 73, card.BoardWatts);
         return 0;
     }

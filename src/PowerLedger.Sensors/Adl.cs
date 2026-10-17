@@ -31,31 +31,46 @@ internal sealed unsafe class Adl : IAmdGpu
     private const int DiscreteFamilies = AsicDiscrete | AsicWorkstation | AsicExternal | AsicFireStream;
     private const int IntegratedFamilies = AsicIntegrated | AsicFusion;
 
+    /// <summary>ADL_PMLOG_SSPAIRED_ASICPOWER, which adl_defines.h calls "apuPower": what an AMD processor draws, in whole
+    /// watts, as SmartShift pairs it with a discrete card.</summary>
+    private const int ApuPower = 46;
+
+    /// <summary>The sensors read, best first. A discrete card's whole board, else its chip, which the power model marks up.
+    /// A processor's own figure, else its graphics' chip figure, which on the graphics inside an AMD processor is what the
+    /// driver gives for the processor (research 13).</summary>
+    private static readonly (int Sensor, GpuPowerScope Scope)[] CardSensors =
+        [(BoardPower, GpuPowerScope.Board), (AsicPower, GpuPowerScope.ChipOnly)];
+
+    private static readonly (int Sensor, GpuPowerScope Scope)[] ProcessorSensors =
+        [(ApuPower, GpuPowerScope.Package), (AsicPower, GpuPowerScope.Package)];
+
     private readonly AdlLibrary _library;
     private readonly nint _context;
     private readonly int _adapter;
+    private readonly (int Sensor, GpuPowerScope Scope)[] _sensors;
     private readonly PmLogData* _log;
     private bool _closed;
 
-    private Adl(AdlLibrary library, nint context, int adapter, string? deviceId)
+    private Adl(AdlLibrary library, nint context, int adapter, string? deviceId, AmdGraphics graphics)
     {
         _library = library;
         _context = context;
         _adapter = adapter;
+        _sensors = graphics is AmdGraphics.Processor ? ProcessorSensors : CardSensors;
         _log = (PmLogData*)NativeMemory.AllocZeroed((nuint)sizeof(PmLogData));
         DeviceId = deviceId;
     }
 
     public string? DeviceId { get; }
 
-    /// <summary>ADL on this machine, opened on its first discrete Radeon. Never throws.</summary>
-    public static AmdOpening Open()
+    /// <summary>ADL on this machine, opened on its first discrete Radeon, or on the processor's own graphics. Never throws.</summary>
+    public static AmdOpening Open(AmdGraphics graphics = AmdGraphics.Discrete)
         => AdlLibrary.Installed is { } library
-            ? Open(library)
+            ? Open(library, graphics)
             : new AmdOpening(AmdLibrary.NotInstalled, null, "no AMD driver installed");
 
     /// <summary>Test seam: any ADL library, real or faked.</summary>
-    internal static AmdOpening Open(AdlLibrary library)
+    internal static AmdOpening Open(AdlLibrary library, AmdGraphics graphics = AmdGraphics.Discrete)
     {
         var created = library.Create(out var context);
         if (created != Ok || context == 0) return WouldNotStart($"ADL would not start (result {created})");
@@ -77,12 +92,12 @@ internal sealed unsafe class Adl : IAmdGpu
                 var listed = library.AdapterInfo(context, (nint)list, (int)size);
                 if (listed != Ok) return WouldNotStart($"ADL would not list the adapters (result {listed})");
 
-                if (FirstDiscrete(library, context, list, adapters) is not { } card)
+                if (First(library, context, list, adapters, graphics) is not { } card)
                 {
-                    return new AmdOpening(AmdLibrary.NoDiscreteGpu, null, "no AMD discrete GPU");
+                    return new AmdOpening(AmdLibrary.NoSuchGpu, null, Adlx.NoneFound(graphics));
                 }
                 kept = true;
-                return new AmdOpening(AmdLibrary.Reading, new Adl(library, context, card.Adapter, card.DeviceId), null);
+                return new AmdOpening(AmdLibrary.Reading, new Adl(library, context, card.Adapter, card.DeviceId, graphics), null);
             }
             finally
             {
@@ -102,9 +117,10 @@ internal sealed unsafe class Adl : IAmdGpu
         var read = _library.QueryPmLog(_context, _adapter, (nint)_log);
         if (read != Ok) return new AmdReading(null, GpuPowerScope.Board, Lost: read is NotInitialised or InvalidAdapter);
 
-        // The whole card where the driver measures that, else the chip alone, which the power model marks up.
-        if (Sensor(BoardPower) is { } board) return new AmdReading(board, GpuPowerScope.Board, Lost: false);
-        if (Sensor(AsicPower) is { } chip) return new AmdReading(chip, GpuPowerScope.ChipOnly, Lost: false);
+        foreach (var (sensor, scope) in _sensors)
+        {
+            if (Sensor(sensor) is { } watts) return new AmdReading(watts, scope, Lost: false);
+        }
         return new AmdReading(null, GpuPowerScope.Board, Lost: false);
     }
 
@@ -118,9 +134,10 @@ internal sealed unsafe class Adl : IAmdGpu
 
     private static AmdOpening WouldNotStart(string reason) => new(AmdLibrary.WouldNotStart, null, reason);
 
-    /// <summary>The first discrete AMD adapter in the list, with the Plug and Play instance id Windows gave it. One card
-    /// can hold several adapter indices, one for each of its outputs, and the first of them answers for the card.</summary>
-    private static (int Adapter, string? DeviceId)? FirstDiscrete(AdlLibrary library, nint context, AdapterInfo* list, int adapters)
+    /// <summary>The first discrete AMD adapter in the list, or the first of the processor's own graphics, as asked, with the
+    /// Plug and Play instance id Windows gave it. One card can hold several adapter indices, one for each of its outputs, and
+    /// the first of them answers for the card.</summary>
+    private static (int Adapter, string? DeviceId)? First(AdlLibrary library, nint context, AdapterInfo* list, int adapters, AmdGraphics graphics)
     {
         for (var index = 0; index < adapters; index++)
         {
@@ -131,7 +148,9 @@ internal sealed unsafe class Adl : IAmdGpu
             if (library.AsicFamily(context, adapter->AdapterIndex, out var types, out var valids) != Ok) continue;
 
             var family = types & valids;
-            if ((family & IntegratedFamilies) != 0 || (family & DiscreteFamilies) == 0) continue;
+            var integrated = (family & IntegratedFamilies) != 0;
+            var wanted = graphics is AmdGraphics.Processor ? integrated : !integrated && (family & DiscreteFamilies) != 0;
+            if (!wanted) continue;
             return (adapter->AdapterIndex, Text(adapter->PnpString, AdapterInfo.MaxPath));
         }
         return null;
