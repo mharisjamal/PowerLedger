@@ -535,10 +535,17 @@ function Step-Install {
         $wrong = @($found | Where-Object Machine -ne $expected)
         Assert ($wrong.Count -eq 0) ('{0} Windows wants 0x{1:X4}: {2}' -f $os, $expected, (($found | ForEach-Object { '{0} 0x{1:X4}' -f $_.Name, $_.Machine }) -join ', '))
     }
-    Check Install 'App and service each carry the .NET runtime' {
-        $runtime = foreach ($folder in $AppDir, (Split-Path $ServiceExe)) { Join-Path $folder 'hostfxr.dll'; Join-Path $folder 'coreclr.dll' }
+    Check Install 'App carries the .NET runtime' {
+        $runtime = foreach ($file in 'hostfxr.dll', 'coreclr.dll') { Join-Path $AppDir $file }
         $missing = @($runtime | Where-Object { -not (Test-Path $_) })
         Assert ($missing.Count -eq 0) "missing: $(if ($missing) { $missing -join ', ' } else { 'nothing' })"
+    }
+    # Plan AG: the service is compiled to native code, one program with its runtime inside, so no JIT, IL or runtime file
+    # is beside it, nor one an older build left.
+    Check Install 'service is one native program' {
+        $beside = foreach ($file in 'hostfxr.dll', 'coreclr.dll', 'clrjit.dll', 'PowerLedger.Service.dll') { Join-Path (Split-Path $ServiceExe) $file }
+        $extra = @($beside | Where-Object { Test-Path $_ })
+        Assert ($extra.Count -eq 0) "beside it: $(if ($extra) { $extra -join ', ' } else { 'nothing' })"
     }
     Check Install 'Start menu shortcut opens the App' {
         if (-not (Test-Path $Shortcut)) { throw "$Shortcut is missing." }
