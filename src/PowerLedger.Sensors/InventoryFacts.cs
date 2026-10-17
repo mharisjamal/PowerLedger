@@ -78,5 +78,5 @@ public sealed record InventoryFacts(
     };
 
     /// <summary>The record as storage keeps it, for the status screen and for diagnosing a hash change.</summary>
-    public string ToJson() => JsonSerializer.Serialize(this);
+    public string ToJson() => JsonSerializer.Serialize(this, SensorsJson.Default.InventoryFacts);
 }

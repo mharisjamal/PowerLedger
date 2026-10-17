@@ -105,6 +105,23 @@ public class InventoryFactsTests
         json.ShouldContain("MX330");
     }
 
+    /// <summary>The stored inventory was written by reflection until the service was compiled ahead of time (Plan AG); the
+    /// App reads what is stored, so the generated code writes exactly what reflection did.</summary>
+    [Fact]
+    public void The_facts_are_stored_exactly_as_reflection_stored_them()
+    {
+        var reflection = new System.Text.Json.JsonSerializerOptions { TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver() };
+        foreach (var facts in new[]
+        {
+            Laptop(),
+            Laptop() with { Chassis = ChassisKind.Desktop, CpuName = null, GpuName = "NVIDIA Quadro 6000 + Matrox C900", HddCount = 2, RamIsDdr5 = true },
+            Laptop() with { GpuName = null, DisplayDiagonalInches = 0, MonitorCount = 3 },
+        })
+        {
+            facts.ToJson().ShouldBe(System.Text.Json.JsonSerializer.Serialize(facts, reflection));
+        }
+    }
+
     [Fact]
     public void Tdp_comes_from_the_bundled_table_when_the_model_is_known()
     {
