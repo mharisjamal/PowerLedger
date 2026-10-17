@@ -81,9 +81,13 @@ piece that floats over its window's content therefore takes three things:
   so a pane's glass under a dialog is refracted again, as in the browser; it is drawn again whenever that glass is.
 The frost holds the content and the scrim; the piece's own glass the desktop and the glass beneath. Over the mockup's
 board (Edge, 1440 by 900), an empty dialog's glass is within 8 levels of Edge's on 81 % of its pixels clear and 96 % in
-the dark theme's dialog tint, mean 4.0 and 1.6 (the frost before Plan AG, a WPF blur of the stage: 62 and 20). The
-dialogs, the toasts, the update dialog and the menus take it; a menu's frost lays the whole window under it, from a
-window of its own above the window and its glass.
+the dark theme's dialog tint, mean 4.0 and 1.6 (the frost before Plan AG, a WPF blur of the stage: 62 and 20). On the
+screen (the GPU path at 125 %, the board's background handed to the engine, AeroOnScreenProofTests), 33 % and 94 %,
+mean 6.6 and 2.5; before, 4 % and 19 %, mean 29 and 9.8, the page showing through sharp. The dialogs, the toasts, the
+update dialog and the menus take it; a menu's frost lays the whole window under it, from a window of its own above the
+window and its glass. At rest nothing more runs (LiquidGlassCpu, three alternating rounds against the build before,
+other agents loading the laptop): the main window's median second 15.4 % before and 6.3 % after, with a dialog open
+14.0 % and 14.1 %; the capture thread 5 to 23 wakeups a second in both builds.
 
 ### Switches
 
