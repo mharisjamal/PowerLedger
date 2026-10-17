@@ -8,8 +8,9 @@ namespace PowerLedger.Service;
 internal static class Frames
 {
     /// <summary>The reading, plus which parts the tick's sample measured rather than modelled (Plan B's provenance gap), where
-    /// its total came from, and what a measured GPU figure covered.</summary>
-    public static ReadingFrame From(Reading r, Sample s) => new(
+    /// its total came from, and what a measured GPU figure covered; and the busiest apps of a look taken since the frame
+    /// before, when there was one (Plan AG).</summary>
+    public static ReadingFrame From(Reading r, Sample s, IReadOnlyList<LiveApp>? apps = null) => new(
         r.Timestamp, r.DeltaSeconds, r.TotalW, r.Quality,
         new ComponentWatts(
             r.Components.Cpu, r.Components.Gpu, r.Components.Display, r.Components.Ram, r.Components.Storage,
@@ -17,7 +18,7 @@ internal static class Frames
         CpuMeasured: s.CpuPackageW is { } cpu && double.IsFinite(cpu),
         GpuMeasured: s.DGpuW is { } gpu && double.IsFinite(gpu),
         r.OnBattery, r.DisplayOn, r.UserIdle, r.SessionLocked, r.CpuLoad, r.GpuLoad, r.Brightness, r.Suspect,
-        GpuScope: r.GpuScope, Total: r.TotalSource);
+        GpuScope: r.GpuScope, Total: r.TotalSource, Apps: apps);
 
     /// <summary>What the sample measured of a reading whose total came from <paramref name="total"/>, as the frame says it:
     /// the processor from its energy meter, the graphics cards when every one had its watts reported, by its maker's library

@@ -192,6 +192,36 @@ public class SamplingLoopTests
         loop.Board.Settings.ShouldBe(slower);
     }
 
+    /// <summary>Plan AG: the busiest apps of each look ride in the frame of the tick it was taken on, and the frames between
+    /// looks carry none, which the App takes as the last look's still standing; the status's own frame never carries them.</summary>
+    [Fact]
+    public async Task Each_looks_busiest_apps_ride_in_the_frame_of_its_tick()
+    {
+        using var t = new TestDatabase();
+        var processes = new FakeProcesses();
+        processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: @"C:\Program Files\Chrome\chrome.exe"), 600, 600);
+        processes.Add(new FakeProcesses.Fake(300, "game.exe", path: @"D:\Games\game.exe"), 300, 300);
+        await using var loop = new Harness(t, processes: () => processes, foreground: front =>
+        {
+            front.Clear();
+            front.Add(300);
+        });
+        var frames = loop.Feed.Subscribe();
+        await loop.StartAsync();
+        var apps = new List<IReadOnlyList<LiveApp>?>();
+        for (var i = 0; i < 10; i++)
+        {
+            await loop.Ticks(1);                                    // watched: a tick a second, a look every fifth
+            frames.TryRead(out var frame).ShouldBeTrue();
+            apps.Add(frame!.Apps);
+        }
+        apps.Select(list => list is not null).ShouldBe([false, false, false, false, true, false, false, false, false, true]);
+        var busiest = apps[4].ShouldNotBeNull();
+        busiest.Select(app => (app.Key, app.Front)).ShouldBe([(@"c:\program files\chrome\chrome.exe", false), (@"d:\games\game.exe", true)]);
+        busiest[0].Watts.ShouldBe(2 * busiest[1].Watts, 1e-9);
+        loop.Board.Status.ShouldNotBeNull().Last.ShouldNotBeNull().Apps.ShouldBeNull();
+    }
+
     /// <summary>Review item 13: a resume that arrives without its suspend opens no session, so the rollups count the tick
     /// after it as awake; the apps must count it too, the same wake deciding both.</summary>
     [Fact]

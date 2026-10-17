@@ -359,6 +359,97 @@ public sealed class AppWatchTests : IDisposable
         rows[@"c:\program files (x86)\microsoft\edgewebview\application\msedgewebview2.exe"].CpuWh.ShouldBe(0.4, 1e-12);
     }
 
+    /// <summary>Plan AG: each look names its busiest apps by their power above rest over the look, most first, with whether
+    /// each held the window in front and who ran it; Windows, idle and closed programs are no app here.</summary>
+    [Fact]
+    public void Each_look_names_its_busiest_apps_by_their_power_above_rest_and_whether_each_was_in_front()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        watch.TakeLive().ShouldBeNull();                            // the first look has no ticks to split
+        _front.Add(300);                                            // my calculator
+        Tick(watch, Nine.AddSeconds(1));                            // a watt-hour in a second: 3600 W to split
+
+        var live = watch.TakeLive().ShouldNotBeNull();
+        live.Select(app => app.Key).ShouldBe([Chrome, Calculator, Notepad]);
+        live.Select(app => app.Watts).ShouldBe([2160, 720, 360], 1e-9);
+        live.Select(app => app.Front).ShouldBe([false, true, false]);
+        live.Select(app => app.User).ShouldBe([AppUsers.Of(Me), AppUsers.Of(Me), AppUsers.Of(Someone)]);
+        (live[0].Name, live[0].Path).ShouldBe(("Name of chrome", ChromePath));
+        watch.TakeLive().ShouldBeNull();                            // taken: no look since
+    }
+
+    [Fact]
+    public void A_look_names_at_most_its_five_busiest_apps()
+    {
+        for (uint i = 0; i < 7; i++) _processes.Add(new FakeProcesses.Fake(600 + i, $"app{i}.exe", path: $@"D:\Apps\app{i}.exe"), 100 * (i + 1), 100 * (i + 1));
+        using var watch = Watch();
+        watch.Start();
+        Tick(watch, Nine.AddSeconds(1));
+        watch.TakeLive().ShouldNotBeNull().Select(app => app.Key)
+            .ShouldBe([@"d:\apps\app6.exe", @"d:\apps\app5.exe", @"d:\apps\app4.exe", @"d:\apps\app3.exe", @"d:\apps\app2.exe"]);
+    }
+
+    /// <summary>At a one-second pace a look comes every fifth tick: its apps' watts are over all five, and an app in front
+    /// for any of them was in front in the look. A write's look names the ticks since.</summary>
+    [Fact]
+    public void At_a_one_second_pace_a_look_names_the_power_over_its_five_ticks()
+    {
+        _processes.Add(new FakeProcesses.Fake(200, "chrome.exe", path: ChromePath), 600, 600);
+        using var watch = Watch(AppWatch.LookEvery);
+        watch.Start();
+        for (var s = 1; s <= 4; s++)
+        {
+            if (s == 2) _front.Add(200);
+            if (s == 3) _front.Clear();
+            Tick(watch, Nine.AddSeconds(s), cpuW: 3600 * s);
+            watch.TakeLive().ShouldBeNull();
+        }
+        Tick(watch, Nine.AddSeconds(5), cpuW: 3600 * 5);
+        var live = watch.TakeLive().ShouldNotBeNull().ShouldHaveSingleItem();
+        (live.Key, live.Front).ShouldBe((Chrome, true));
+        live.Watts.ShouldBe(3600 * 15 / 5.0, 1e-9);                 // 1 + 2 + 3 + 4 + 5 Wh over five seconds
+
+        Tick(watch, Nine.AddSeconds(6), cpuW: 7200);
+        watch.TakeLive().ShouldBeNull();
+        watch.Write();
+        watch.TakeLive().ShouldNotBeNull().ShouldHaveSingleItem().Watts.ShouldBe(7200, 1e-9);
+    }
+
+    [Fact]
+    public void A_look_windows_will_not_give_names_no_apps_and_one_with_nothing_working_names_none()
+    {
+        AddMachine();
+        using var watch = Watch();
+        watch.Start();
+        _processes.Failing = true;
+        Tick(watch, Nine.AddSeconds(1));
+        watch.TakeLive().ShouldNotBeNull().ShouldBeEmpty();
+
+        _processes.Failing = false;
+        Tick(watch, Nine.AddSeconds(2));
+        foreach (var process in _processes.Processes) process.CyclesPerRead = 0;
+        Tick(watch, Nine.AddSeconds(3), cpuW: 0);
+        watch.TakeLive().ShouldNotBeNull().ShouldBeEmpty();
+    }
+
+    /// <summary>A frame must stay under the pipe's 64 KB whatever the paths: an app whose key is too long to name is left out
+    /// of the look's list, a path too long goes without, and a long name is cut short. Its energy is booked all the same.</summary>
+    [Fact]
+    public void A_look_leaves_out_what_would_not_fit_on_the_pipe_and_books_it_all_the_same()
+    {
+        var deep = @"D:\" + string.Join('\\', Enumerable.Repeat("folder", 80)) + @"\deep.exe";
+        _processes.Add(new FakeProcesses.Fake(200, "deep.exe", path: deep), 600, 600);
+        _processes.Add(new FakeProcesses.Fake(300, "game.exe", path: @"D:\Games\game.exe"), 300, 300);
+        using var watch = Watch();
+        watch.Start();
+        Tick(watch, Nine.AddSeconds(1));
+        watch.TakeLive().ShouldNotBeNull().Select(app => app.Key).ShouldBe([@"d:\games\game.exe"]);
+        watch.Write();
+        Stored(Nine)[deep.ToLowerInvariant()].CpuWh.ShouldBe(2 / 3.0, 1e-12);
+    }
+
     [Fact]
     public void A_process_is_opened_once_for_its_image_however_long_it_runs()
     {

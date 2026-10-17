@@ -20,7 +20,8 @@ namespace PowerLedger.Service;
 /// the kernel's are one app, the machine's, and a process is opened for its image and account once, when it is new. The
 /// hour in memory is written whole with each minute's readings, and an hour an earlier run wrote carries on from its rows.
 /// An app's name is read from its image off the loop's thread (<see cref="AppNames"/>), so a slow disk never holds a tick.
-/// Never shared, never synced. Single-threaded: the loop's thread.
+/// Each look that splits a pool also names its busiest apps by their power above rest over it, for the live frame (Plan AG,
+/// <see cref="TakeLive"/>). Never shared, never synced. Single-threaded: the loop's thread.
 /// </summary>
 /// <param name="lookEvery">How long the ticks pool at most before a look; <see cref="LookEvery"/> when left out, nought for
 /// a look every tick.</param>
@@ -32,8 +33,21 @@ internal sealed class AppWatch(
     /// <summary>The least time between two looks, the loop's unwatched pace.</summary>
     public static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(5);
 
+    /// <summary>The longest key and path a live app is sent with, and the longest name. A frame has to stay under the pipe's
+    /// 64 KB however odd the paths: five apps at these lengths come to under 35 KB even with every character escaped.</summary>
+    internal const int LongestKey = 512;
+
+    internal const int LongestName = 128;
+
     private const string WebView2 = "msedgewebview2.exe";
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
+
+    /// <summary>The busier first, by energy given in the look, then by key, so equals come in a fixed order.</summary>
+    private static readonly Comparison<Given> Busier = (a, b) =>
+    {
+        var byEnergy = b.Wh.CompareTo(a.Wh);
+        return byEnergy != 0 ? byEnergy : string.CompareOrdinal(a.App.Key, b.App.Key);
+    };
 
     /// <summary>The kernel's own processes, which have no image file: with the idle process, which is never an app, they
     /// are the ones Windows lists by these names in session 0.</summary>
@@ -53,6 +67,10 @@ internal sealed class AppWatch(
     private readonly QuietRates _quiet = new();
     private readonly Dictionary<(int User, string Key), Group> _groups = [];
     private readonly Dictionary<(int User, string Key), double> _quietWork = [];
+    private readonly Dictionary<(int User, string Key), Given> _given = [];
+    private readonly Stack<Given> _spare = new();
+    private readonly List<Given> _ranked = [];
+    private IReadOnlyList<Contracts.LiveApp>? _busiest;
     private ProcessorTimes _processors;
     private GraphicsWork? _graphics;
     private bool _looked;
@@ -67,6 +85,20 @@ internal sealed class AppWatch(
 
     /// <summary>Takes the first look, which the first tick's work is measured from.</summary>
     public void Start() => Look(out _);
+
+    /// <summary>
+    /// The busiest apps of the newest look that split a pool since the last call (Plan AG), for the live frame: at most
+    /// <see cref="Contracts.ReadingFrame.MostLiveApps"/> apps, most watts first, each with its power above rest over the
+    /// look, whether it held the window in front in it and who ran it. Windows, idle, closed programs and other apps are
+    /// no app of their own here. Null when no look has split a pool since; empty when the look found nothing working, or
+    /// could not split by app.
+    /// </summary>
+    public IReadOnlyList<Contracts.LiveApp>? TakeLive()
+    {
+        var busiest = _busiest;
+        _busiest = null;
+        return busiest;
+    }
 
     /// <summary>
     /// Books one tick: <paramref name="reading"/>'s processor and graphics energy, integrated with the gap threshold the
@@ -163,13 +195,12 @@ internal sealed class AppWatch(
                 Add(hour, AppKeys.Closed, split.GraphicsClosedCpuWh + (processorWh * above.Closed / above.Total), split.ClosedGpuWh);
                 foreach (var group in _groups.Values)
                 {
-                    if (group.Weight > 0) TotalsOf(group.Process, hour).CpuWh += processorWh * group.Weight / above.Total;
+                    if (group.Weight > 0) Give(group.Process, hour, processorWh * group.Weight / above.Total, 0);
                 }
                 foreach (var process in _live)
                 {
-                    var app = TotalsOf(process, hour);
-                    app.GpuWh += process.CycleDelta * split.GpuWhPerCycle;
-                    app.Run(_looks, pool.Seconds);
+                    Give(process, hour, 0, process.CycleDelta * split.GpuWhPerCycle);
+                    TotalsOf(process, hour).Run(_looks, pool.Seconds);
                 }
             }
             else
@@ -178,10 +209,8 @@ internal sealed class AppWatch(
                 Add(hour, AppKeys.Closed, split.ClosedCpuWh, split.ClosedGpuWh);
                 foreach (var process in _live)
                 {
-                    var app = TotalsOf(process, hour);
-                    app.CpuWh += process.CycleDelta * split.CpuWhPerCycle;
-                    app.GpuWh += process.CycleDelta * split.GpuWhPerCycle;
-                    app.Run(_looks, pool.Seconds);
+                    Give(process, hour, process.CycleDelta * split.CpuWhPerCycle, process.CycleDelta * split.GpuWhPerCycle);
+                    TotalsOf(process, hour).Run(_looks, pool.Seconds);
                 }
             }
             if (engineWork?.ByProcess is { } byProcess && (split.CpuWhPerGraphicsTime > 0 || split.GpuWhPerCardTime > 0))
@@ -189,15 +218,70 @@ internal sealed class AppWatch(
                 foreach (var (pid, time) in Each(byProcess))
                 {
                     if (!_tracked.TryGetValue(pid, out var process)) continue;      // closed since: counted as closed
-                    var app = TotalsOf(process, hour);
-                    app.CpuWh += (split.GraphicsByLoadEngines ? time.ProcessorLoad : time.ProcessorAny) * split.CpuWhPerGraphicsTime;
-                    app.GpuWh += (split.CardByLoadEngines ? time.CardLoad : time.CardAny) * split.GpuWhPerCardTime;
+                    Give(process, hour,
+                        (split.GraphicsByLoadEngines ? time.ProcessorLoad : time.ProcessorAny) * split.CpuWhPerGraphicsTime,
+                        (split.CardByLoadEngines ? time.CardLoad : time.CardAny) * split.GpuWhPerCardTime);
                 }
             }
         }
+        Rank(looked);
         _pools.Clear();
         _pooledSeconds = 0;
         _poolQuiet = true;
+    }
+
+    /// <summary>A process's share of a pool, to its app's totals for the hour, and to what its app was given in the look.</summary>
+    private void Give(Tracked process, AppHour hour, double cpuWh, double gpuWh)
+    {
+        var app = TotalsOf(process, hour);
+        app.CpuWh += cpuWh;
+        app.GpuWh += gpuWh;
+        if (cpuWh != 0 || gpuWh != 0) GivenTo(app).Wh += cpuWh + gpuWh;
+    }
+
+    /// <summary>What <paramref name="app"/>'s app has been given since the last look that split a pool, made the first time
+    /// it is given anything or holds the window in front; the app's totals of the newest hour stand for it.</summary>
+    private Given GivenTo(AppTotals app)
+    {
+        if (!_given.TryGetValue((app.User, app.Key), out var given))
+        {
+            given = _spare.Count > 0 ? _spare.Pop() : new Given();
+            given.Wh = 0;
+            given.Front = false;
+            _given[(app.User, app.Key)] = given;
+        }
+        given.App = app;
+        return given;
+    }
+
+    /// <summary>
+    /// The look's busiest apps (<see cref="TakeLive"/>), by what each was given over the pooled ticks, and the given figures
+    /// set aside for the next look. An app whose key is too long for the pipe is left out (<see cref="LongestKey"/>); a look
+    /// that could not split by app names none.
+    /// </summary>
+    private void Rank(bool looked)
+    {
+        List<Contracts.LiveApp> busiest = [];
+        if (looked && _pooledSeconds > 0)
+        {
+            _ranked.Clear();
+            foreach (var given in _given.Values)
+            {
+                if (given.Wh > 0 && !AppKeys.IsSpecial(given.App.Key) && given.App.Key.Length <= LongestKey) _ranked.Add(given);
+            }
+            _ranked.Sort(Busier);
+            for (var i = 0; i < _ranked.Count && i < Contracts.ReadingFrame.MostLiveApps; i++)
+            {
+                var app = _ranked[i].App;
+                var name = Name(app);
+                busiest.Add(new Contracts.LiveApp(
+                    app.Key, name.Length > LongestName ? name[..LongestName] : name, app.Path is { Length: <= LongestKey } path ? path : null,
+                    _ranked[i].Wh * 3600 / _pooledSeconds, _ranked[i].Front, app.User));
+            }
+        }
+        _busiest = busiest;
+        foreach (var given in _given.Values) _spare.Push(given);
+        _given.Clear();
     }
 
     /// <summary>
@@ -247,7 +331,10 @@ internal sealed class AppWatch(
         foreground(_front);
         foreach (var pid in _front)
         {
-            if (_tracked.TryGetValue(pid, out var process)) TotalsOf(process, hour).Front(_ticks, seconds);
+            if (!_tracked.TryGetValue(pid, out var process)) continue;
+            var app = TotalsOf(process, hour);
+            app.Front(_ticks, seconds);
+            GivenTo(app).Front = true;
         }
     }
 
@@ -488,6 +575,16 @@ internal sealed class AppWatch(
         public Tracked Process { get; } = process;
         public ulong Cycles;
         public double Weight;
+    }
+
+    /// <summary>What one app was given since the last look that split a pool (Plan AG): the energy, and whether it held the
+    /// window in front; <see cref="App"/> is its totals for the newest hour, for its key, name and path. Kept for the next
+    /// look once ranked, so a look makes none.</summary>
+    private sealed class Given
+    {
+        public AppTotals App = null!;
+        public double Wh;
+        public bool Front;
     }
 
     /// <summary>The drivers' and closed programs' weights in the split by work above rest, and every weight together.</summary>
