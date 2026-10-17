@@ -668,9 +668,9 @@ internal sealed class AppWatch(
         public double Weight;
     }
 
-    /// <summary>What one app was given since the last look that split a pool (Plan AG): the energy, and whether it held the
-    /// window in front; <see cref="App"/> is its totals for the newest hour, for its key, name and path. Kept for the next
-    /// look once ranked, so a look makes none.</summary>
+    /// <summary>What one app was given since the last look that split a pool (Plan AG): the energy, the part of it while
+    /// nobody was at the PC, and whether it held the window in front; <see cref="App"/> is its totals for the newest hour,
+    /// for its key, name and path. Kept for the next look once tallied, so a look makes none.</summary>
     private sealed class Given
     {
         public AppTotals App = null!;
