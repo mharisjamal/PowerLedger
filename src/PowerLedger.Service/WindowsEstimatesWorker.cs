@@ -102,7 +102,7 @@ internal sealed class WindowsEstimatesWorker(
         var read = windows.Read(from, now);
         if (read.Problem is { } problem)
         {
-            Say(false, problem);
+            Say(!read.Lasting, problem);                       // a passing problem is a note, a lasting one "not on this machine"
             if (problem != _lastProblem) log.LogInformation("Windows' own estimates were not read: {Problem}", problem);
             _lastProblem = problem;
             return;
@@ -124,8 +124,10 @@ internal sealed class WindowsEstimatesWorker(
             estimates.Add(new WindowsEstimate(app.User, app.Keys, wh, record.End - stretch, record.End));
         }
         var earliest = estimates.Count > 0 ? Floor(estimates.Min(e => e.From)) : from;
-        var rows = _repository.ReadRows(earliest < from ? earliest : from, now);
-        var written = _repository.Write(from, settled, WindowsEstimateSplit.Of(estimates, rows));
+        if (earliest > from) earliest = from;
+        var rows = _repository.ReadRows(earliest, now);
+        // What Windows gathered while PowerLedger was not watching, as before it was installed, is never told against it.
+        var written = _repository.Write(from, settled, WindowsEstimateSplit.Of(estimates, rows, _repository.Watched(earliest, now)));
         Say(true, Agreement(_repository.Agreement(now - Compared, now)));
         log.LogDebug("Windows' own estimates: {Records} records, {Rows} app hours given one", read.Records.Count, written);
     }

@@ -96,6 +96,27 @@ public class WindowsEstimateRepositoryTests
         new WindowsEstimateQueries(reader, viewer: Me).Read(H0.AddHours(1), H0.AddHours(2)).ShouldBe(new Dictionary<string, WindowsShare> { [Chrome] = new(5, 6) });
     }
 
+    /// <summary>How much of each hour PowerLedger accounted for, to tell what Windows saw that PowerLedger did not: the time
+    /// it read the PC, and the time it knows the PC slept, laid back from the wake; the hour under way up to now.</summary>
+    [Fact]
+    public void Each_hour_is_as_watched_as_PowerLedger_read_the_pc_in_it_or_knew_it_asleep()
+    {
+        using var t = new TestDatabase();
+        var aggregates = new AggregateRepository(t.Db);
+        static Aggregate Row(DateTimeOffset start, double on, double gap = 0) => Aggregate.Empty(start) with { OnSeconds = on, GapSeconds = gap, SampleCount = 1 };
+        aggregates.UpsertHour(Row(H0, 3600));
+        aggregates.UpsertHour(Row(H0.AddHours(1), 600));                         // PowerLedger began at 10:50
+        aggregates.UpsertHour(Row(H0.AddHours(2), 1800, gap: 1800));             // asleep until 11:30
+        for (var m = 0; m < 10; m++) aggregates.UpsertMinute(Row(H0.AddHours(3).AddMinutes(m), 60));   // read 12:00 to 12:10
+
+        var watched = new WindowsEstimateRepository(t.Db).Watched(H0, H0.AddHours(3).AddMinutes(20));
+
+        watched[H0].ShouldBe(1, 1e-9);
+        watched[H0.AddHours(1)].ShouldBe(1 / 6.0, 1e-9);
+        watched[H0.AddHours(2)].ShouldBe(1, 1e-9);
+        watched[H0.AddHours(3)].ShouldBe(0.5, 1e-9);                              // 10 of the 20 minutes so far
+    }
+
     /// <summary>The App may meet a database the service has not upgraded to version 7 yet.</summary>
     [Fact]
     public void A_database_from_before_version_7_has_no_estimates()

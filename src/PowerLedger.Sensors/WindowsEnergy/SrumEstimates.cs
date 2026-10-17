@@ -14,9 +14,11 @@ public enum EstimateScope
 
 /// <summary>What one read of Windows' estimates gave.</summary>
 /// <param name="Problem">Why nothing could be read, for the status screen; null when the read worked.</param>
-public sealed record EstimateRead(IReadOnlyList<EstimateRecord> Records, EstimateScope Scope, string? Problem)
+/// <param name="Lasting">Whether the problem lasts as long as this Windows does, as with a Windows without the call,
+/// rather than passing, as with Windows not answering this time.</param>
+public sealed record EstimateRead(IReadOnlyList<EstimateRecord> Records, EstimateScope Scope, string? Problem, bool Lasting = false)
 {
-    public static EstimateRead Failed(string problem) => new([], EstimateScope.ThisAccount, problem);
+    public static EstimateRead Failed(string problem, bool lasting = false) => new([], EstimateScope.ThisAccount, problem, lasting);
 }
 
 /// <summary>Windows' own estimates of each app's energy (Plan AG).</summary>
@@ -57,7 +59,7 @@ public sealed partial class SrumEstimates : IWindowsEstimates
 
     public EstimateRead Read(DateTimeOffset from, DateTimeOffset to)
     {
-        if (!Supported) return EstimateRead.Failed("Windows' estimates are read on 64-bit Windows 11 24H2 and later.");
+        if (!Supported) return EstimateRead.Failed("Windows' estimates are read on 64-bit Windows 11 24H2 and later.", lasting: true);
         // One read at a time: one Windows never answered is never joined by another.
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) return EstimateRead.Failed("Windows has not answered the last request yet.");
         EstimateRead? result = null;
@@ -69,7 +71,7 @@ public sealed partial class SrumEstimates : IWindowsEstimates
             }
             catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
             {
-                result = EstimateRead.Failed("This Windows has no estimates to read.");
+                result = EstimateRead.Failed("This Windows has no estimates to read.", lasting: true);
             }
             catch (Exception error)
             {

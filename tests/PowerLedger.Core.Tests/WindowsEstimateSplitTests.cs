@@ -82,6 +82,41 @@ public class WindowsEstimateSplitTests
         WindowsEstimateSplit.Of([estimate], [Row(0, "pkg:contoso.app_ABC", 1), Row(0, File, 1)]).Keys.Single().Key.ShouldBe(File);
     }
 
+    /// <summary>Windows also gathers while PowerLedger is not watching, as before it was first installed: an estimate whose
+    /// stretch PowerLedger missed more than five minutes of is left out, and the app's hours it covers get no estimate at
+    /// all, so Windows' figure is never told against a PowerLedger figure for less of the time.</summary>
+    [Fact]
+    public void An_estimate_reaching_into_time_PowerLedger_missed_is_left_out_with_the_apps_hours_it_covers()
+    {
+        // PowerLedger began at 9:50: of nine o'clock it saw a sixth; ten o'clock it saw whole.
+        var watched = new Dictionary<DateTimeOffset, double> { [Nine] = 1 / 6.0, [Nine.AddHours(1)] = 1 };
+        var split = WindowsEstimateSplit.Of(
+            [Estimate(Nine.AddMinutes(-45), Nine.AddMinutes(15), 5), Estimate(Nine.AddMinutes(15), Nine.AddMinutes(75), 2),
+             Estimate(Nine.AddMinutes(75), Nine.AddMinutes(120), 1)],
+            [Row(0, Chrome, 0.2), Row(1, Chrome, 3)], watched);
+
+        // The first two reach into what PowerLedger missed, so nine o'clock and ten o'clock get none; the third, all seen, is
+        // laid down, but ten o'clock is out already.
+        split.ShouldBeEmpty();
+
+        var later = WindowsEstimateSplit.Of([Estimate(Nine.AddMinutes(75), Nine.AddMinutes(120), 1)], [Row(1, Chrome, 3)], watched);
+        later.ShouldBe(new Dictionary<HourKey, double> { [new HourKey(Nine.AddHours(1), Me, Chrome)] = 1 });
+    }
+
+    [Fact]
+    public void Time_PowerLedger_saw_asleep_or_missed_by_under_five_minutes_still_counts_as_watched()
+    {
+        // Asleep from nine to noon, which PowerLedger counts as watched; at one o'clock it missed four minutes.
+        var watched = new Dictionary<DateTimeOffset, double>
+        {
+            [Nine] = 1, [Nine.AddHours(1)] = 1, [Nine.AddHours(2)] = 1, [Nine.AddHours(3)] = 1, [Nine.AddHours(4)] = 56 / 60.0,
+        };
+        var split = WindowsEstimateSplit.Of([Estimate(Nine, Nine.AddHours(5), 6)], [Row(0, Chrome, 1), Row(4, Chrome, 2)], watched);
+
+        split[new HourKey(Nine, Me, Chrome)].ShouldBe(2, 1e-9);
+        split[new HourKey(Nine.AddHours(4), Me, Chrome)].ShouldBe(4, 1e-9);
+    }
+
     [Fact]
     public void Estimates_add_up_and_nothing_that_is_no_number_or_nothing_at_all_is_laid_down()
     {

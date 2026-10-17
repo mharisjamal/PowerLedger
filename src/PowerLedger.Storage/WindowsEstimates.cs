@@ -67,6 +67,52 @@ public sealed class WindowsEstimateRepository(SqliteDatabase db)
         return written;
     }
 
+    /// <summary>
+    /// The share of each hour from <paramref name="from"/> on, 0 to 1, that PowerLedger accounted for, by the hour's start:
+    /// the time it read the PC, at the end of each hour or minute row as the report takes it, and the time it knows the PC
+    /// slept, laid back from each wake as the report lays it. The hour under way counts up to <paramref name="now"/>, from
+    /// its minute rows. An hour with no share here PowerLedger missed, as before it was installed.
+    /// </summary>
+    public Dictionary<DateTimeOffset, double> Watched(DateTimeOffset from, DateTimeOffset now)
+    {
+        using var c = db.Open();
+        using var snapshot = c.BeginTransaction(deferred: true);
+        var hours = AggregateRepository.ReadHours(c, from, now);
+        var tailFrom = hours.Count > 0 ? hours[^1].Start + Hour : from;
+        var minutes = tailFrom < now ? AggregateRepository.ReadMinutes(c, tailFrom, now) : [];
+        var seconds = new Dictionary<DateTimeOffset, double>();
+        foreach (var (row, length) in hours.Select(r => (r, Hour)).Concat(minutes.Select(r => (r, Minute))))
+        {
+            var end = row.Start + length;
+            var on = TimeSpan.FromSeconds(Math.Clamp(double.IsFinite(row.OnSeconds) ? row.OnSeconds : 0, 0, length.TotalSeconds));
+            Spread(seconds, end - on, end);
+            if (double.IsFinite(row.GapSeconds) && row.GapSeconds > 0) Spread(seconds, end - on - TimeSpan.FromSeconds(row.GapSeconds), end - on);
+        }
+        var shares = new Dictionary<DateTimeOffset, double>();
+        foreach (var (hour, accounted) in seconds)
+        {
+            var length = Math.Min(Hour.TotalSeconds, (now - hour).TotalSeconds);
+            if (length > 0) shares[hour] = Math.Clamp(accounted / length, 0, 1);
+        }
+        return shares;
+    }
+
+    /// <summary>Adds the time from <paramref name="begin"/> to <paramref name="end"/> to each hour it falls in.</summary>
+    private static void Spread(Dictionary<DateTimeOffset, double> seconds, DateTimeOffset begin, DateTimeOffset end)
+    {
+        for (var hour = Floor(begin); hour < end; hour += Hour)
+        {
+            var b = begin > hour ? begin : hour;
+            var e = end < hour + Hour ? end : hour + Hour;
+            if (e > b) seconds[hour] = seconds.GetValueOrDefault(hour) + (e - b).TotalSeconds;
+        }
+    }
+
+    private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
+    private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
+
+    private static DateTimeOffset Floor(DateTimeOffset t) => new(t.UtcTicks - (t.UtcTicks % Hour.Ticks), TimeSpan.Zero);
+
     /// <summary>Windows' estimates and PowerLedger's own figures over the rows of the hours from <paramref name="from"/> up
     /// to <paramref name="to"/> that have an estimate, and how many apps those are.</summary>
     public WindowsAgreement Agreement(DateTimeOffset from, DateTimeOffset to)

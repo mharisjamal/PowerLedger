@@ -27,8 +27,21 @@ public class WindowsEstimatesWorkerTests
     private static EstimateRecord Record(DateTimeOffset end, double wh, string app = ChromeDevice, int kind = 0, double minutes = 60)
         => new(end, TimeSpan.FromMinutes(minutes), kind, app, Me, (ulong)Math.Round(wh * 3_600_000), 0);
 
-    private static void Hour(TestDatabase t, DateTimeOffset hour, params (string Key, double Wh)[] apps)
-        => new AppHoursRepository(t.Db).ReplaceHour(hour, [.. apps.Select(a => new AppHourRow(a.Key, a.Key, null, a.Wh, 0, 3600, 0, User))]);
+    /// <summary>An hour of the apps' rows, PowerLedger reading the PC all through it (from <paramref name="seenFrom"/> on,
+    /// minutes into the hour, when given).</summary>
+    private static void Hour(TestDatabase t, DateTimeOffset hour, params (string Key, double Wh)[] apps) => Hour(t, hour, 0, apps);
+
+    private static void Hour(TestDatabase t, DateTimeOffset hour, int seenFrom, params (string Key, double Wh)[] apps)
+    {
+        new AppHoursRepository(t.Db).ReplaceHour(hour, [.. apps.Select(a => new AppHourRow(a.Key, a.Key, null, a.Wh, 0, 3600, 0, User))]);
+        var aggregates = new AggregateRepository(t.Db);
+        if (hour.AddHours(1) <= Now)
+        {
+            aggregates.UpsertHour(Aggregate.Empty(hour) with { OnSeconds = 3600 - (seenFrom * 60), SampleCount = 1 });
+            return;
+        }
+        for (var minute = hour.AddMinutes(seenFrom); minute < Now; minute = minute.AddMinutes(1)) aggregates.UpsertMinute(Aggregate.Empty(minute) with { OnSeconds = 60, SampleCount = 1 });
+    }
 
     private static (WindowsEstimatesWorker Worker, StatusBoard Board) Worker(TestDatabase t, IWindowsEstimates windows)
     {
@@ -66,6 +79,21 @@ public class WindowsEstimatesWorkerTests
             "Windows' own estimate is 54% below PowerLedger's for the same apps over the last 7 days (2 apps).", 0, null));
     }
 
+    /// <summary>The first hours after PowerLedger is installed: Windows' stretches reach back before it began, so they are
+    /// left out with the hours they cover rather than piled onto the few minutes PowerLedger saw.</summary>
+    [Fact]
+    public void Estimates_from_before_PowerLedger_began_are_left_out()
+    {
+        using var t = new TestDatabase();
+        Hour(t, Ten.AddHours(-1), seenFrom: 50, (Chrome, 0.1));                              // began at 9:50
+        Hour(t, Ten, (Chrome, 2));
+        var (worker, _) = Worker(t, new FakeEstimates(Record(Ten.AddHours(-1).AddMinutes(15), 4), Record(Ten.AddMinutes(15), 3)));
+
+        worker.RunOnce();
+
+        Estimates(t).Values.ShouldAllBe(wh => wh == null);
+    }
+
     [Fact]
     public void The_estimates_close_to_PowerLedgers_read_as_within_and_ones_above_as_above()
     {
@@ -88,7 +116,19 @@ public class WindowsEstimatesWorkerTests
         worker.RunOnce();
 
         Estimates(t)[(Ten.AddHours(-1), Chrome)].ShouldBe(1);
-        Line(board).ShouldBe(new SourceStatus(WindowsEstimatesWorker.SourceName, false, "Windows did not answer within a minute.", 0, null));
+        Line(board).ShouldBe(new SourceStatus(WindowsEstimatesWorker.SourceName, true, "Windows did not answer within a minute.", 0, null));
+    }
+
+    /// <summary>A Windows without the call, or one it was never checked on, is no passing problem: not on this machine.</summary>
+    [Fact]
+    public void A_windows_without_estimates_to_read_says_they_are_not_on_this_machine()
+    {
+        using var t = new TestDatabase();
+        var (worker, board) = Worker(t, new FakeEstimates(EstimateRead.Failed("Windows' estimates are read on 64-bit Windows 11 24H2 and later.", lasting: true)));
+
+        worker.RunOnce();
+
+        Line(board).ShouldBe(new SourceStatus(WindowsEstimatesWorker.SourceName, false, "Windows' estimates are read on 64-bit Windows 11 24H2 and later.", 0, null));
     }
 
     /// <summary>A desktop, where E3 may keep nothing: said so, and nothing kept is cleared.</summary>
@@ -143,6 +183,8 @@ public class WindowsEstimatesWorkerTests
         public FakeEstimates(params EstimateRecord[] records) => _read = new EstimateRead(records, EstimateScope.Everyone, null);
 
         public FakeEstimates(string problem) => _read = EstimateRead.Failed(problem);
+
+        public FakeEstimates(EstimateRead read) => _read = read;
 
         public List<(DateTimeOffset From, DateTimeOffset To)> Asked { get; } = [];
 
