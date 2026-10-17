@@ -150,4 +150,32 @@ internal sealed class FakeUiSettings : IUiSettings
 
     /// <summary>Tests can set this to control what a first run is stamped with; UtcNow otherwise.</summary>
     public Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
+
+    public string? SetBackgroundAlerts(bool enabled)
+    {
+        Current = Current with { BackgroundAlerts = enabled };
+        Changes.Add($"background alerts {enabled}");
+        return null;
+    }
+
+    public string? QuietApp(string key, string name)
+    {
+        if (Current.QuietApps.All(app => app.Key != key)) Current = Current with { QuietApps = [.. Current.QuietApps, new QuietApp(key, name)] };
+        Changes.Add($"quiet {key}");
+        return null;
+    }
+
+    public string? HearAllApps()
+    {
+        Current = Current with { QuietApps = [] };
+        Changes.Add("hear all apps");
+        return null;
+    }
+
+    public string? AlertShown(DateOnly day, string key)
+    {
+        Current = Current with { AlertsShown = BackgroundAlerts.Shown(Current.AlertsShown, day, key) };
+        Changes.Add($"alert shown {day} {key}");
+        return null;
+    }
 }

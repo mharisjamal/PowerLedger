@@ -424,6 +424,18 @@
                             <TextBlock Style="{StaticResource SwitchText}" Text="Read monitors' brightness and whether they're on (read-only)" />
                         </ToggleButton>
                     </StackPanel>
+                    <!-- Plan AG: the background alerts, off until switched on; the apps told not to, with a way back. -->
+                    <StackPanel Style="{StaticResource Row}">
+                        <TextBlock Style="{StaticResource Label}" Text="Alerts" />
+                        <ToggleButton x:Name="AlertsSwitch" Style="{StaticResource M.Switch}" IsChecked="{Binding BackgroundAlerts}">
+                            <TextBlock Style="{StaticResource SwitchText}" Text="Tell me when an app uses power in the background" />
+                        </ToggleButton>
+                    </StackPanel>
+                    <WrapPanel Margin="208,0,0,6" Visibility="{Binding QuietAppsNote, Converter={StaticResource VisibleWhenText}}">
+                        <TextBlock x:Name="QuietApps" Style="{StaticResource Note}" Margin="0,0,12,6" VerticalAlignment="Center" MaxWidth="360" Text="{Binding QuietAppsNote}" />
+                        <Button Style="{StaticResource M.Button.Outline}" Content="Tell me about them again" Command="{Binding HearAllApps}"
+                                AutomationProperties.Name="Tell me about these apps again" />
+                    </WrapPanel>
                     <TextBlock Style="{StaticResource Said}" Text="{Binding AppMessage}" Visibility="{Binding AppMessage, Converter={StaticResource VisibleWhenText}}" />
                     <!-- A grid, not the row, so Check now lines up with the other rows' controls. -->
                     <Grid Margin="0,6">

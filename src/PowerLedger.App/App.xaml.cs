@@ -48,6 +48,8 @@ public partial class App : Application
     private ITimer? _feedbackRetryTimer;
     private string? _dataFolder;
     private WhatsNewWindow? _whatsNewWindow;
+    private BackgroundAlerts? _alerts;
+    private BackgroundAlertWindow? _alertWindow;
 
     /// <summary>Review finding A4, follow-up: every open Join/Approve/Confirm join/Recovery code prompt, by its
     /// promptId, so a pushed <see cref="NoticeKind.Withdraw"/> can close the one it names and leave any others
@@ -172,6 +174,10 @@ public partial class App : Application
         _settings.Service.Saved += CountMachineChanged;
         _report.PropertyChanged += OnReportChanged;
         _tray = new TrayIcon(ShowWindow, ExitUi, autostart);
+        // Plan AG: off until Settings turns them on; an app keeping over 10 W out of the front for 10 minutes is told of by
+        // the tray's notification, once a day, and its window offers Not for this app.
+        _alerts = new BackgroundAlerts(_preferences, zone, alert => _tray?.Announce(alert.Title, alert.Text, () => OpenBackgroundAlert(alert)));
+        _now.LookArrived += (at, apps) => _alerts?.Look(at, apps);
         // Aero look design §5: the watts overlay, Aero's only, open while the look is Aero and it is on; the tray offers it in Aero.
         var now = _now;
         _overlay = new Aero.OverlayHost(
@@ -274,6 +280,7 @@ public partial class App : Application
             nameof(SettingsViewModel.Look) => "look",
             nameof(SettingsViewModel.StartWithWindows) => "startWithWindows",
             nameof(SettingsViewModel.ReadMonitorBrightness) => "readMonitorBrightness",
+            nameof(SettingsViewModel.BackgroundAlerts) => "backgroundAlerts",
             _ => null,
         };
         if (name is not null) _usage?.CountSetting(name);
@@ -288,6 +295,30 @@ public partial class App : Application
     {
         if (e.PropertyName == nameof(ReportViewModel.Saved) && _report?.Saved?.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) == true)
             _usage?.CountReportExported();
+    }
+
+    /// <summary>A background alert's notification was selected (Plan AG): its window, with Not for this app and See apps,
+    /// in place of any one still open.</summary>
+    private void OpenBackgroundAlert(BackgroundAlert alert)
+    {
+        if (_exiting || _preferences is null) return;
+        _alertWindow?.Close();
+        var window = new BackgroundAlertWindow(new BackgroundAlertViewModel(alert, _preferences, SeeApps));
+        window.Closed += (_, _) =>
+        {
+            if (_alertWindow == window) _alertWindow = null;
+            _settings?.RefreshQuietApps();
+        };
+        _alertWindow = window;
+        window.Show();
+        window.Activate();
+    }
+
+    /// <summary>The Apps page, in the window: Aero's own, History in Midnight and Breakdown in Classic, which list the apps.</summary>
+    private void SeeApps()
+    {
+        ShowWindow();
+        if (_shell is not null && !_shell.IsSetup) _shell.Page = Page.Apps;
     }
 
     /// <summary>A release's page in the browser, or a page of Windows' Settings (households design §3); with nothing set up to

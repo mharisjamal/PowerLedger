@@ -125,6 +125,26 @@ internal sealed record UiPreferences
     /// centred layout at its bounds. Null until Aero's window has closed once, which opens it spread, as the demo.</summary>
     public AeroPlacement? AeroWindow { get; init; }
 
+    /// <summary>Settings' "Tell me when an app uses power in the background" (Plan AG): off until the user turns it on, and
+    /// for a ui.json from before it existed or with anything but true for it.</summary>
+    [JsonConverter(typeof(TrueOnlyJsonConverter))]
+    public bool BackgroundAlerts { get; init; }
+
+    /// <summary>The apps the user said not to be told of again ("Not for this app", Plan AG), each with the name Settings
+    /// lists it by; none for a ui.json from before, or with anything in it that is no such list. A setter, so a missing
+    /// field keeps the default; held as an <see cref="EqualList{T}"/>, so preferences with the same apps are equal.</summary>
+    [JsonConverter(typeof(QuietAppsJsonConverter))]
+    public IReadOnlyList<QuietApp> QuietApps { get => _quietApps; set => _quietApps = EqualList<QuietApp>.Of(value); }
+
+    private EqualList<QuietApp> _quietApps = EqualList<QuietApp>.Empty;
+
+    /// <summary>The apps a background alert told of today, so each is told of once a day (Plan AG); null before any was.</summary>
+    [JsonConverter(typeof(AlertsShownJsonConverter))]
+    public AlertsShown? AlertsShown { get; init; }
+
+    /// <summary>The most apps <see cref="QuietApps"/> keeps.</summary>
+    public const int MostQuietApps = 200;
+
     public static UiPreferences Default { get; } = new();
 
     /// <summary>The same preferences with anything out of range put back to its default.</summary>
@@ -139,6 +159,8 @@ internal sealed record UiPreferences
         Glass = (Glass ?? GlassSettings.Default).Sanitised(),
         Overlay = (Overlay ?? OverlaySettings.Default).Sanitised(),
         AeroWindow = AeroWindow?.Sanitised(),
+        QuietApps = [.. (QuietApps ?? []).Where(app => app is { Key.Length: > 0, Name: not null }).DistinctBy(app => app.Key, StringComparer.Ordinal).Take(MostQuietApps)],
+        AlertsShown = AlertsShown is { Keys: not null } shown ? shown with { Keys = [.. shown.Keys.Where(key => key is { Length: > 0 }).Distinct(StringComparer.Ordinal)] } : null,
     };
 
     /// <summary>The same preferences with Aero's lock kept (0.10.3, by request since 0.10.7): Aero without
@@ -179,6 +201,70 @@ internal sealed record AeroPlacement
     /// <summary>The same placement, or null when its bounds aren't numbers a window can take.</summary>
     public AeroPlacement? Sanitised()
         => new[] { Left, Top, Width, Height }.All(double.IsFinite) && Width >= 0 && Height >= 0 ? this : null;
+}
+
+/// <summary>An app the user said not to be told of again (Plan AG): its key, as the live frame names it, and the name
+/// Settings lists it by.</summary>
+internal sealed record QuietApp(string Key, string Name);
+
+/// <summary>The apps a background alert told of on <see cref="Day"/>, a local date (Plan AG), by key; held as an
+/// <see cref="EqualList{T}"/>, so two with the same keys are equal.</summary>
+internal sealed record AlertsShown
+{
+    private readonly EqualList<string> _keys = EqualList<string>.Empty;
+
+    public AlertsShown(DateOnly day, IReadOnlyList<string> keys)
+    {
+        Day = day;
+        _keys = EqualList<string>.Of(keys);
+    }
+
+    public DateOnly Day { get; init; }
+
+    public IReadOnlyList<string> Keys { get => _keys; init => _keys = EqualList<string>.Of(value); }
+}
+
+/// <summary>The apps not to be told of, and none for anything that is no list of them, so the file still loads whole.</summary>
+internal sealed class QuietAppsJsonConverter : JsonConverter<IReadOnlyList<QuietApp>>
+{
+    public override IReadOnlyList<QuietApp> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        try
+        {
+            return document.RootElement.Deserialize(UiJson.Default.QuietAppArray) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, IReadOnlyList<QuietApp> value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize(writer, value.ToArray(), UiJson.Default.QuietAppArray);
+}
+
+/// <summary>The apps told of today, and none for anything that is no such record, so the file still loads whole.</summary>
+internal sealed class AlertsShownJsonConverter : JsonConverter<AlertsShown?>
+{
+    public override AlertsShown? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        try
+        {
+            return document.RootElement.Deserialize(UiJson.Default.AlertsShown);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, AlertsShown? value, JsonSerializerOptions options)
+    {
+        if (value is null) writer.WriteNullValue();
+        else JsonSerializer.Serialize(writer, value, UiJson.Default.AlertsShown);
+    }
 }
 
 /// <summary>Reads and writes ui.json. Reading never fails: a missing or damaged file gives the defaults.</summary>
@@ -252,4 +338,6 @@ internal sealed class EnergyPeriodJsonConverter : JsonConverter<EnergyPeriod>
 
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(UiPreferences))]
+[JsonSerializable(typeof(QuietApp[]))]
+[JsonSerializable(typeof(AlertsShown))]
 internal sealed partial class UiJson : JsonSerializerContext;
