@@ -13,6 +13,12 @@ The Windows service that records how much power the PC uses. It samples once a s
 
 `scripts/pipe-status.ps1 [-Pipe PowerLedger.dev]` prints the service's status.
 
+The installed service is compiled to native code ahead of time (NativeAOT, Plan AG): `scripts/publish.ps1` builds it,
+with Visual Studio's C++ build tools. `dotnet run` runs the same code on the JIT with the switches a native build has,
+built-in COM and reflection-based JSON off among them, and every build runs the AOT analysers over the service and the
+assemblies it is built from, so code a native build can't run fails the build. WMI is asked through the service's own
+client (`Sensors/Wmi.cs`), COM interfaces through their vtables, and performance counters through PDH.
+
 ## Files
 
 | Path | What |
