@@ -88,6 +88,17 @@ public class PublishingTests
         ]);
     }
 
+    [Fact]
+    public void A_smart_plug_is_listed_with_its_watts_at_the_wall_and_whether_its_reading_holds_the_monitors()
+    {
+        Frames.PowerDevices(Samples.At(Samples.T0) with { PlugW = 63.2, PlugName = "PC plug" }).ShouldBe(
+        [
+            new PowerDeviceStatus(PowerDeviceKind.Plug, "PC plug", 63.2, "at the wall"),
+        ]);
+        Frames.PowerDevices(Samples.At(Samples.T0) with { PlugW = 63.2, PlugName = "PC plug", PlugLoad = PlugLoad.ThisPcAndMonitors })
+            .ShouldHaveSingleItem().How.ShouldBe("at the wall, the monitors included");
+    }
+
     [Theory]
     [InlineData(UpsPowerSource.ActivePower, "real output power")]
     [InlineData(UpsPowerSource.LoadOfRatedWatts, "load of its rated watts")]

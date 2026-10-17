@@ -319,10 +319,10 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
                 ? "brightness assumed"
                 : counted.Exists(monitor => monitor.RefreshWatts >= MonitorRow.LeastRefreshWatts) ? "estimated" : null;
         var desktop = _settings?.Profile.Chassis == ChassisKind.Desktop;
-        // A UPS or a power supply that gives the total is a power sensor, whatever the machine's own rails report.
+        // A UPS, a power supply or a smart plug that gives the total is a power sensor, whatever the machine's own rails report.
         IsSensorless = !Supported(status, "energy-meter") && (desktop || !Supported(status, "battery"))
                        && status.Last?.Total is not (TotalSource.Ups or TotalSource.PowerSupply or TotalSource.PowerSupplyWall
-                           or TotalSource.PowerMeter or TotalSource.Bmc);
+                           or TotalSource.PowerMeter or TotalSource.Bmc or TotalSource.Plug);
         var interval = _settings?.SampleIntervalSeconds ?? 1;
         // Seconds on battery, whatever the tick rate (the service reads every five seconds while nobody watches).
         var learned = Format.Duration(status.Calibration.BatterySeconds / 3600.0);
@@ -482,6 +482,7 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
         }
         if (frame.Total == TotalSource.PowerMeter) return "This PC's own power meter reading · " + samples;
         if (frame.Total == TotalSource.Bmc) return "This PC's management controller reading · " + samples;
+        if (frame.Total == TotalSource.Plug) return "Smart plug reading at the wall · " + samples;
         return (frame.Quality, frame.Components.Monitors > 0) switch
         {
             (Quality.Measured, false) => "Windows battery report · " + samples,
@@ -502,6 +503,7 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
         TotalSource.PlatformMeter => "platform meter",
         TotalSource.PowerMeter => "power meter reading",
         TotalSource.Bmc => "management controller",
+        TotalSource.Plug => "smart plug",
         _ => frame.Quality switch
         {
             Quality.Measured => "battery discharge",

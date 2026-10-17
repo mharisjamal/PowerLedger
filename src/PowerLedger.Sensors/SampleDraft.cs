@@ -61,6 +61,14 @@ public sealed class SampleDraft
 
     public string? SystemMeterName { get; set; }
 
+    /// <summary>What a smart plug the PC is plugged into measures at the wall (Plan AG): wall power already.</summary>
+    public double? PlugW { get; set; }
+
+    public string? PlugName { get; set; }
+
+    /// <summary>What the plug powers, as the owner says.</summary>
+    public PlugLoad PlugLoad { get; set; }
+
     /// <summary>The discrete graphics cards found so far this tick, in the order the sources added them.</summary>
     public IReadOnlyList<GpuCardDraft> Gpus => _gpus;
 
@@ -112,7 +120,8 @@ public sealed class SampleDraft
             UserIdleSeconds, SessionLocked, Suspect: false,
             totals.Scope, UpsOutputW, UpsSource, UpsName, PsuOutputW, PsuName, PsuWallW,
             cards.Count > 0 ? cards : null, PlatformOwnDraw(),
-            SystemMeterW, SystemMeter, SystemMeterName, PanelInactive, BatteryChargeW, DGpuBusyLoad: DGpuBusyLoad, Graphics: Graphics);
+            SystemMeterW, SystemMeter, SystemMeterName, PanelInactive, BatteryChargeW, DGpuBusyLoad: DGpuBusyLoad, Graphics: Graphics,
+            PlugW: PlugW, PlugName: PlugName, PlugLoad: PlugLoad);
     }
 
     /// <summary>The platform rail as the machine's own draw. Charging the battery is never the PC's consumption, so a rail

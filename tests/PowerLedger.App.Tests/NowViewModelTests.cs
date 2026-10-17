@@ -83,6 +83,7 @@ public class NowViewModelTests
         "The processor's own meter of the whole machine, with the monitors' own figures · 1 s samples")]
     [InlineData(TotalSource.PowerMeter, Quality.Measured, 0, "Live · power meter reading · 14:32:07", "This PC's own power meter reading · 1 s samples")]
     [InlineData(TotalSource.Bmc, Quality.Measured, 0, "Live · management controller · 14:32:07", "This PC's management controller reading · 1 s samples")]
+    [InlineData(TotalSource.Plug, Quality.Measured, 0, "Live · smart plug · 14:32:07", "Smart plug reading at the wall · 1 s samples")]
     public void A_total_from_a_ups_or_a_power_supply_says_which_it_came_from(
         TotalSource total, Quality quality, double monitors, string eyebrow, string note)
     {
@@ -125,6 +126,10 @@ public class NowViewModelTests
         _link.Status = Statuses.Running(energyMeter: false) with { Last = Frames.At(Now) };   // the user said the UPS powers more
         _clock.Advance(NowViewModel.StatusEvery);
         model.IsSensorless.ShouldBeTrue();
+
+        _link.Status = Statuses.Running(energyMeter: false) with { Last = Frames.At(Now) with { Total = TotalSource.Plug } };   // Plan AG
+        _clock.Advance(NowViewModel.StatusEvery);
+        model.IsSensorless.ShouldBeFalse();
     }
 
     [Fact]

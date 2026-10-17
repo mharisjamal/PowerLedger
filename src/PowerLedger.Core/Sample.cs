@@ -47,6 +47,10 @@ namespace PowerLedger.Core;
 /// <paramref name="DGpuLoad"/>, the shaders' load, is what the card's rating turns into watts.</param>
 /// <param name="Graphics">Each process's time on the graphics engines over the load counters' last window, for the Apps
 /// page's split (Plan AE); null where nothing reads the counters, or before their second read.</param>
+/// <param name="PlugW">What a smart plug the PC is plugged into measures at the wall (Plan AG); null where none is set up or
+/// it gave no fresh reading. Wall power already, like <paramref name="PsuWallW"/>: never divided by an efficiency.</param>
+/// <param name="PlugName">The plug's name, for the status screen.</param>
+/// <param name="PlugLoad">What the plug powers, as the user says: this PC alone, or this PC and its monitors.</param>
 public sealed record Sample(
     DateTimeOffset Timestamp,
     double DeltaSeconds,
@@ -80,7 +84,10 @@ public sealed record Sample(
     double? BatteryChargeW = null,
     bool AcTransition = false,
     double? DGpuBusyLoad = null,
-    GraphicsWork? Graphics = null)
+    GraphicsWork? Graphics = null,
+    double? PlugW = null,
+    string? PlugName = null,
+    PlugLoad PlugLoad = PlugLoad.ThisPc)
 {
     /// <summary>True when the tick carries a usable discharge rate: on battery, finite, and above zero
     /// (zero or negative means charging or a transition blip). The model and the calibration learner both gate on this.</summary>

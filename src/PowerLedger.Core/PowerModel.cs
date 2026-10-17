@@ -6,6 +6,7 @@ namespace PowerLedger.Core;
 /// <summary>
 /// Turns one <see cref="Sample"/> into a <see cref="Reading"/> (spec §5).
 /// The total comes from the first of these that applies: a laptop's battery discharge rate while it runs on its battery;
+/// what a smart plug the PC is plugged into measures at the wall (Plan AG), the one meter the owner put on this PC alone;
 /// the output of a UPS the user says powers this PC, alone or with its monitors; the machine's own input meter, a platform
 /// power meter or its management controller, which is a total already; the processor's own meter of the whole platform
 /// (Snapdragon X's system rail), over the efficiency of whatever feeds this machine on AC and as it is on battery; what a
@@ -13,11 +14,11 @@ namespace PowerLedger.Core;
 /// desktop's supply read at the load it is carrying or a laptop's adapter; and otherwise the model, which sums the parts with a
 /// learned (laptop) or default "rest of system" baseline and divides by that same efficiency. Each of the measured totals
 /// counts only from a watt and a third of what was measured inside the machine up, since a machine that runs draws at least
-/// that; a battery rate counts only on a tick the validator did not flag. A UPS or power supply total keeps the model's
+/// that; a battery rate counts only on a tick the validator did not flag. A plug, UPS or power supply total keeps the model's
 /// parts, and the rest is what the total leaves of them. The external monitors draw what the <see cref="IMonitorDraw"/>
 /// says (nothing, when the model is given none). A monitor with a plug of its own is added after the efficiency
-/// division, and on top of a measured rate or a power supply's reading; a UPS that powers the monitors too already
-/// holds it. One running off the PC, as a portable monitor on a laptop's USB-C port does, draws through the PC's supply
+/// division, and on top of a measured rate or a power supply's reading; a smart plug or a UPS that powers the monitors too
+/// already holds it. One running off the PC, as a portable monitor on a laptop's USB-C port does, draws through the PC's supply
 /// or battery, so it goes inside any division and is already in every reading.
 /// </summary>
 public sealed partial class PowerModel
@@ -115,16 +116,18 @@ public sealed partial class PowerModel
     public Reading Evaluate(Sample s, out MonitorWatts monitors)
     {
         var reading = Total(s, out monitors);
-        return reading.OnBattery ? reading with { PackW = PackWatts(reading, monitors.OwnPlug) } : reading;
+        return reading.OnBattery ? reading with { PackW = PackWatts(reading, monitors.OwnPlug, s.PlugLoad) } : reading;
     }
 
     /// <summary>
     /// What the battery gave on a tick on battery (Plan AC review), which is what counts at the wall equivalent: the total
-    /// less the monitors with plugs of their own, which draw from the wall whatever the PC runs on; a UPS that powers the
-    /// monitors too gave them as well, and its reading holds them.
+    /// less the monitors with plugs of their own, which draw from the wall whatever the PC runs on; a UPS or a smart plug that
+    /// powers the monitors too gave them as well, and its reading holds them.
     /// </summary>
-    private double PackWatts(Reading r, double ownPlug)
-        => r.TotalSource == TotalSource.Ups && _profile.UpsLoad != UpsLoad.ThisPc ? r.TotalW : Math.Max(0, r.TotalW - ownPlug);
+    private double PackWatts(Reading r, double ownPlug, PlugLoad plug)
+        => (r.TotalSource == TotalSource.Ups && _profile.UpsLoad != UpsLoad.ThisPc) || (r.TotalSource == TotalSource.Plug && plug != PlugLoad.ThisPc)
+            ? r.TotalW
+            : Math.Max(0, r.TotalW - ownPlug);
 
     private Reading Total(Sample s, out MonitorWatts monitors)
     {
@@ -198,6 +201,14 @@ public sealed partial class PowerModel
         var charge = isLaptop && !s.OnBattery && Finite(s.BatteryChargeW) is { } charging && charging > 0
             ? FromTheWall(beforePsu + charging, isLaptop, onBattery: false, _psuName) - FromTheWall(beforePsu, isLaptop, onBattery: false, _psuName)
             : 0;
+        if (!onItsBattery && PlugWatts(s) is { } plugged && (s.PlugLoad == PlugLoad.ThisPc ? plugged + monitors.OwnPlug : plugged) >= least)
+        {
+            // A smart plug measures at the wall what goes through it, the PC's supply's losses and all, as a UPS's output does;
+            // one that powers this PC alone leaves out the monitors with plugs of their own, and one that powers the monitors
+            // too already holds them. It comes first: it is the one meter the owner put on this PC alone.
+            var total = LessTheCharge(s.PlugLoad == PlugLoad.ThisPc ? plugged + monitors.OwnPlug : plugged, charge, parts);
+            return Build(s, total, Quality.Measured, WithRest(parts, total), userIdle, TotalSource.Plug);
+        }
         if (!onItsBattery && UpsWatts(s) is { } ups && (_profile.UpsLoad == UpsLoad.ThisPc ? ups + monitors.OwnPlug : ups) >= least)
         {
             // A UPS that powers this PC alone leaves out the monitors with plugs of their own; one that powers the monitors too
@@ -320,6 +331,10 @@ public sealed partial class PowerModel
            && Finite(s.UpsOutputW) is { } watts && watts > 0
             ? watts
             : null;
+
+    /// <summary>The watts a smart plug the PC is plugged into gave. Nought watts is no reading of a running PC, as a UPS's is
+    /// not.</summary>
+    private static double? PlugWatts(Sample s) => Finite(s.PlugW) is { } watts && watts > 0 ? watts : null;
 
     /// <summary>The input watts the machine's own meter gave. Nought watts is no reading, as a UPS's is not.</summary>
     private static double? SystemMeterWatts(Sample s)

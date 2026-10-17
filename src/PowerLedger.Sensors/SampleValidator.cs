@@ -72,6 +72,7 @@ public sealed class SampleValidator
         // A whole-platform rail is energy over the tick, exact like the CPU's, and becomes the total like a UPS's.
         var platform = InRange(raw.PlatformW, _options.PlatformMaxW, ref suspect);
         var meter = InRange(raw.SystemMeterW, _options.UpsMaxW, ref suspect);     // a machine's own meter, under a UPS's ceiling
+        var plug = InRange(raw.PlugW, _options.UpsMaxW, ref suspect);             // a smart plug at the wall, likewise (Plan AG)
 
         var brightness = Fraction(raw.Brightness, ref suspect);
         var load = Fraction(raw.CpuLoad, ref suspect) ?? 0;
@@ -94,6 +95,7 @@ public sealed class SampleValidator
             PsuWallW = wall,
             PlatformW = platform,
             SystemMeterW = meter,
+            PlugW = plug,
             Suspect = suspect,
             AcTransition = transition,
         };

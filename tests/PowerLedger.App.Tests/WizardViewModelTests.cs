@@ -224,6 +224,7 @@ public class WizardViewModelTests
     [Theory]
     [InlineData(TotalSource.PowerMeter, ChassisKind.Desktop, "This machine has a power meter of its own that Windows reads, so its readings are measured.")]
     [InlineData(TotalSource.Bmc, ChassisKind.Desktop, "This machine's management controller reports what it draws, so its readings are measured.")]
+    [InlineData(TotalSource.Plug, ChassisKind.Desktop, "This machine is plugged into a smart plug PowerLedger reads, so its readings are measured.")]
     [InlineData(TotalSource.PlatformMeter, ChassisKind.Laptop,
         "This machine's processor meters the whole machine, display included, so its readings are measured, on battery and plugged in.")]
     [InlineData(TotalSource.PlatformMeter, ChassisKind.Desktop,

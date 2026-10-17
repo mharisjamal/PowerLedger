@@ -187,9 +187,9 @@ public class ReportTests
     public void A_minute_from_every_total_source_goes_and_one_past_them_is_left_out()
     {
         var sources = Enum.GetValues<TotalSource>().Select(source => (int)source).ToList();
-        sources.Max().ShouldBe(7);   // raise the server's range (server/src/minutes.ts) with any new source
+        sources.Max().ShouldBe(8);   // raise the server's range (server/src/minutes.ts) with any new source
         var minutes = sources.Select(source => SharingFakes.Minute(source) with { TotalSource = source })
-            .Append(SharingFakes.Minute(8) with { TotalSource = 8 })
+            .Append(SharingFakes.Minute(9) with { TotalSource = 9 })
             .ToList();
 
         var report = ReportBuilder.Build(SharingFakes.Inputs() with { Minutes = minutes });

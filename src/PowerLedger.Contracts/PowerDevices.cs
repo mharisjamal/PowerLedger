@@ -42,6 +42,9 @@ public enum TotalSource
 
     /// <summary>The machine's own input power, as its baseboard management controller reports it over IPMI (DCMI).</summary>
     Bmc = 7,
+
+    /// <summary>A smart plug the PC is plugged into (Plan AG): its watts at the wall, for what the user says it powers.</summary>
+    Plug = 8,
 }
 
 /// <summary>What the outlets of a UPS attached over USB power, as the user says. Stored as an integer: append new members,
@@ -89,15 +92,20 @@ public enum UpsPowerSource
     InputPower = 6,
 }
 
-/// <summary>A kind of device that reports power over USB. Piped as an integer: append new members, never renumber.</summary>
+/// <summary>A kind of device that reports power, over USB or the network. Piped as an integer: append new members, never
+/// renumber.</summary>
 public enum PowerDeviceKind
 {
     Ups = 0,
     PowerSupply = 1,
+
+    /// <summary>A smart plug the PC is plugged into (Plan AG), read on the network.</summary>
+    Plug = 2,
 }
 
-/// <summary>A UPS or power supply the service reads, for the App to show and ask about.</summary>
-/// <param name="Name">"APC Back-UPS ES 850G2", "Corsair HX1000i".</param>
-/// <param name="Watts">A UPS's output watts or a power supply's DC output watts, as last read; null when not read yet.</param>
+/// <summary>A UPS, power supply or smart plug the service reads, for the App to show and ask about.</summary>
+/// <param name="Name">"APC Back-UPS ES 850G2", "Corsair HX1000i", "Shelly Plus Plug S".</param>
+/// <param name="Watts">A UPS's output watts, a power supply's DC output watts or a plug's watts at the wall, as last read;
+/// null when not read yet.</param>
 /// <param name="How">How the watts were found, e.g. "load 27% of 520 W" or "DC output, all rails".</param>
 public sealed record PowerDeviceStatus(PowerDeviceKind Kind, string Name, double? Watts, string How);

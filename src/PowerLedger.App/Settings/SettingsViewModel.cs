@@ -449,6 +449,7 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
             "activity" => "Display and lock state",
             "ups" => "UPS",
             "power-supply" => "Power supply",
+            "plug" => "Smart plug",
             _ => source.Name,
         };
         if (!source.Supported) return new SourceLine(name, "not on this machine", source.Unavailable ?? "");

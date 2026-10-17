@@ -86,6 +86,7 @@ internal sealed class SamplingLoop : BackgroundService
     private readonly InventoryRepository _inventory;
     private readonly SettingsStore _settingsStore;
     private readonly NutSecret _nutSecret;
+    private readonly PlugSecret _plugSecret;
     private readonly SessionTracker _sessions;
     private readonly CalibrationKeeper _calibration;
     private readonly SleepKeeper _sleep;
@@ -136,6 +137,7 @@ internal sealed class SamplingLoop : BackgroundService
         _inventory = new InventoryRepository(database);
         _settingsStore = new SettingsStore(new SettingsRepository(database));
         _nutSecret = new NutSecret(new SettingsRepository(database));
+        _plugSecret = new PlugSecret(new SettingsRepository(database));
         _sessions = new SessionTracker(new SessionRepository(database));
         _calibration = new CalibrationKeeper(new CalibrationRepository(database), _options.Calibration, _options.CalibrationSaveEvery);
         _sleep = new SleepKeeper(new SettingsRepository(database), environment.Battery, log, environment.SignedIn, environment.Hibernated);
@@ -592,6 +594,7 @@ internal sealed class SamplingLoop : BackgroundService
     {
         if (settings.Validate() is { } problem) throw new ArgumentException(problem, nameof(settings));
         settings = _nutSecret.Take(settings);                // the UPS server's password is kept apart, never stored or sent
+        settings = _plugSecret.Take(settings, _settings.Plug);   // and the smart plug's token or password likewise (Plan AG)
         _settingsStore.Save(settings);
         Use(settings);
     }

@@ -63,6 +63,23 @@ public class PipeProtocolTests
     }
 
     [Fact]
+    public void The_smart_plug_requests_and_replies_have_their_wire_names_and_survive_the_wire()
+    {
+        Text(new FindPlugsRequest(1)).ShouldBe("""{"type":"findPlugs","address":null,"id":1}""" + "\n");
+        var plug = new PlugSettings { Kind = PlugKind.HomeAssistant, Address = "http://ha.local:8123", Secret = "abc.def.ghi" };
+        Text(new ReadPlugRequest(2, plug)).ShouldStartWith("""{"type":"readPlug","plug":{"kind":3,"address":"http://ha.local:8123",""");
+
+        var found = new FoundPlugsReply(3, [new FoundPlug(PlugKind.Kasa, "192.168.1.50", "PC", "Kasa HS110(EU)", 63.1)]);
+        var foundBack = PipeProtocol.Deserialize(Trim(PipeProtocol.Serialize(found))).ShouldBeOfType<FoundPlugsReply>();
+        foundBack.Plugs.ShouldBe(found.Plugs);
+        PipeProtocol.Deserialize(Trim(PipeProtocol.Serialize(new ReadPlugRequest(2, plug)))).ShouldBeOfType<ReadPlugRequest>().Plug.ShouldBe(plug);
+        var reply = new PlugReply(4, true, "", Sensors: [new PlugSensor("sensor.pc_plug_power", "PC plug Power", "W", false, "63.2")]);
+        PipeProtocol.Deserialize(Trim(PipeProtocol.Serialize(reply))).ShouldBeOfType<PlugReply>().Sensors.ShouldBe(reply.Sensors);
+        PipeProtocol.Deserialize(Trim(PipeProtocol.Serialize(new PlugReply(5, true, "", 63.2, "PC plug", EnergyWh: 12)))).ShouldBe(
+            new PlugReply(5, true, "", 63.2, "PC plug", EnergyWh: 12));
+    }
+
+    [Fact]
     public void A_window_state_from_an_app_that_knows_no_overlay_has_none_and_says_nothing_of_watching()
         => PipeProtocol.Deserialize(Encoding.UTF8.GetBytes("""{"type":"uiState","windowVisible":true,"id":1}"""))
             .ShouldBe(new UiStateRequest(1, true, OverlayVisible: false));
