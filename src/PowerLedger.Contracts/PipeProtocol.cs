@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
 
 namespace PowerLedger.Contracts;
 
@@ -39,29 +38,20 @@ public static class PipeProtocol
         }
     }
 
-    /// <summary>
-    /// Stored settings are read and written by reflection, not by the generated code. The generated code assigns every
-    /// init-only property, so a setting missing from JSON an older version wrote would come back as zero instead of its
-    /// default, and so would a profile field. Reflection builds the object first and sets only what the JSON holds.
-    /// </summary>
-    private static readonly JsonSerializerOptions StoredSettings = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
-    };
+    /// <summary>Settings as the service stores them (see <see cref="StoredSettings"/>).</summary>
+    public static string SerializeSettings(ServiceSettings settings) => StoredSettings.Write(settings);
 
-    /// <summary>Settings as the service stores them.</summary>
-    public static string SerializeSettings(ServiceSettings settings) => JsonSerializer.Serialize(settings, StoredSettings);
-
-    /// <summary>Stored settings back, or null when the text is not settings at all.</summary>
+    /// <summary>Stored settings back, each setting the text lacks at its default, or null when the text is not settings at
+    /// all.</summary>
     public static ServiceSettings? DeserializeSettings(string json)
     {
         try
         {
-            return JsonSerializer.Deserialize<ServiceSettings>(json, StoredSettings);
+            return StoredSettings.Read(json);
         }
-        catch (JsonException)
+        catch (Exception error) when (error is JsonException or ArgumentException)
         {
+            // ArgumentException: a member named twice, which nothing PowerLedger writes holds.
             return null;
         }
     }
