@@ -185,7 +185,7 @@ Setup 6's 32-bit compiler can't use its 256 MB compression dictionary. `build.ps
 folders, then on PATH, or takes the compiler's path as `-Iscc`; it refuses an older compiler, even one first on PATH.
 
 The service is compiled to native code ahead of time (NativeAOT): one program file, with no JIT and no runtime files
-beside it, so it starts at once and holds less memory. NativeAOT links with Visual Studio's C++ linker, so the machine
+beside it, for a start with no JIT work and a smaller working set. NativeAOT links with Visual Studio's C++ linker, so the machine
 building needs Visual Studio 2022 or later, or its Build Tools, with the "Desktop development with C++" workload, and
 "C++ ARM64 build tools" for the Arm64 build ([prerequisites](https://aka.ms/nativeaot-prerequisites)). Without them,
 `build.ps1 -ServiceJit` builds the service on the JIT as before. The native symbols go to `artifacts\symbols`, not into

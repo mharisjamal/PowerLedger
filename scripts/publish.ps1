@@ -11,7 +11,7 @@ SQLite. The installer (installer\PowerLedger.iss) packs every folder and install
 artifacts\publish is emptied first, so an installer is never built from two different publishes.
 
 The service is compiled to native code ahead of time (NativeAOT, Plan AG, research §11): one program file with no JIT,
-no IL and no runtime files beside it, which starts at once after a boot or a resume and holds less memory. Its native
+no IL and no runtime files beside it, for a start with no JIT work after a boot or a resume and a smaller working set. Its native
 symbols go to artifacts\symbols\<runtime>\Service, for reading a crash dump, rather than into the installer. NativeAOT
 links with Visual Studio's C++ linker, so the machine publishing needs Visual Studio 2022 or later, or its Build Tools,
 with the "Desktop development with C++" workload and, for the Arm64 build, "C++ ARM64 build tools"
@@ -35,7 +35,7 @@ machine building; this script never prints it.
 
 .PARAMETER ServiceJit
 Publishes the service on the JIT, with ReadyToRun, as before Plan AG, instead of compiling it to native code: for a
-machine without Visual Studio's C++ build tools. Its readings are the same; it starts slower and holds more memory.
+machine without Visual Studio's C++ build tools. Its readings are the same.
 #>
 param(
     [string]$Configuration = 'Release',
@@ -71,7 +71,7 @@ foreach ($rid in $Runtime) {
         throw "dotnet publish failed for the service ($rid)."
     }
 
-    # NativeAOT's symbols are a hundred megabytes and more; they are kept with the build, never installed.
+    # NativeAOT's native symbols, for reading a crash dump, are kept with the build, never installed.
     $pdbs = @(Get-ChildItem $service -Filter *.pdb -File)
     if (-not $ServiceJit -and $pdbs.Count -gt 0) {
         $kept = New-Item (Join-Path $symbols "$rid\Service") -ItemType Directory -Force

@@ -63,6 +63,16 @@ internal sealed class PdhQuery : IDisposable
         if (status != 0) throw Failure(status, "would not read its performance counters");
     }
 
+    /// <summary>As <see cref="Collect"/>, but false when the query's wildcard counters find no instance at all
+    /// (PDH_NO_DATA), which is an answer: none.</summary>
+    public bool TryCollect()
+    {
+        var status = PdhCollectQueryData(_query);
+        if (status is NoData) return false;
+        if (status != 0) throw Failure(status, "would not read its performance counters");
+        return true;
+    }
+
     /// <summary>A counter's raw value as the last collection found it, or null when it had none.</summary>
     public long? Raw(int counter)
     {
@@ -77,10 +87,7 @@ internal sealed class PdhQuery : IDisposable
     {
         using var query = new PdhQuery();
         if (query.TryAdd(wildcardPath) is not { } counter) return null;
-        var status = PdhCollectQueryData(query._query);
-        if (status is NoData) return [];
-        if (status != 0) throw Failure(status, "would not read its performance counters");
-        return [.. query.RawArray(counter).Select(item => item.Name)];
+        return query.TryCollect() ? [.. query.RawArray(counter).Select(item => item.Name)] : [];
     }
 
     /// <summary>Every instance of a counter added with a wildcard instance, as the last collection found it; an instance

@@ -523,6 +523,8 @@ internal static unsafe class WmiValues
         switch (type)
         {
             case VarEnum.VT_BSTR:
+                // A null BSTR is no text at all, as .NET's own VARIANT marshalling gave it.
+                if (*(IntPtr*)data == IntPtr.Zero) return null;
                 var text = Marshal.PtrToStringBSTR(*(IntPtr*)data);
                 return cimType switch
                 {

@@ -37,9 +37,10 @@ public sealed class GpuEngines
     {
         using var query = new PdhQuery();
         var counter = query.TryAdd(Counter) ?? throw new InvalidOperationException("Windows publishes no GPU engine counters");
-        query.Collect();
         var times = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         long at = 0;
+        // No engine in use at all is no instance, an empty snapshot, as .NET's category read gave.
+        if (!query.TryCollect()) return new EngineSnapshot(at, times);
         foreach (var (instance, time, takenAt) in query.RawArray(counter))
         {
             times[instance] = time;
