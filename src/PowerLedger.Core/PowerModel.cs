@@ -12,7 +12,8 @@ namespace PowerLedger.Core;
 /// (Snapdragon X's system rail), over the efficiency of whatever feeds this machine on AC and as it is on battery; what a
 /// power supply says it draws from the wall, which is a total already, or else its DC output over that efficiency, a
 /// desktop's supply read at the load it is carrying or a laptop's adapter; and otherwise the model, which sums the parts with a
-/// learned (laptop) or default "rest of system" baseline and divides by that same efficiency. Each of the measured totals
+/// learned (laptop) or default "rest of system" baseline and divides by that same efficiency, a desktop reading instead the
+/// draw at the wall it learned from a measured total, once it has (Plan AG). Each of the measured totals
 /// counts only from a watt and a third of what was measured inside the machine up, since a machine that runs draws at least
 /// that; a battery rate counts only on a tick the validator did not flag. A plug, UPS or power supply total keeps the model's
 /// parts, and the rest is what the total leaves of them. The external monitors draw what the <see cref="IMonitorDraw"/>
@@ -76,18 +77,24 @@ public sealed partial class PowerModel
     private readonly PowerModelOptions _options;
     private readonly IBaselineProvider _baselines;
     private readonly IMonitorDraw _monitors;
+    private readonly IWallCalibration? _wall;
 
     /// <summary>The name a power supply last gave, for its rating on a tick it gave none. The model is evaluated on the
     /// sampling thread alone.</summary>
     private string? _psuName;
 
-    public PowerModel(MachineProfile profile, HardwareFacts facts, PowerModelOptions options, IBaselineProvider baselines, IMonitorDraw? monitors = null)
+    /// <param name="wall">A desktop's draw at the wall as learned from a smart plug, a UPS or a power meter (Plan AG), read
+    /// when no measured total is there; none when left out.</param>
+    public PowerModel(
+        MachineProfile profile, HardwareFacts facts, PowerModelOptions options, IBaselineProvider baselines, IMonitorDraw? monitors = null,
+        IWallCalibration? wall = null)
     {
         _profile = profile;
         _facts = facts;
         _options = options;
         _baselines = baselines;
         _monitors = monitors ?? NoMonitors.Instance;
+        _wall = wall;
     }
 
     /// <summary>
@@ -113,9 +120,18 @@ public sealed partial class PowerModel
     /// <c>Components.Monitors</c> holds both kinds together.
     /// </summary>
     /// <param name="monitors">What the <see cref="IMonitorDraw"/> said, asked once for this reading.</param>
-    public Reading Evaluate(Sample s, out MonitorWatts monitors)
+    public Reading Evaluate(Sample s, out MonitorWatts monitors) => Evaluate(s, out monitors, out _);
+
+    /// <summary>
+    /// Evaluates one tick, as <see cref="Evaluate(Sample, out MonitorWatts)"/> does, and gives what the uncalibrated model
+    /// counts at the wall for the PC: its parts through the supply's or the adapter's curve, the monitors with plugs of their
+    /// own left out, whatever gave the total. The Service feeds it with a desktop's measured total into the wall learner
+    /// (Plan AG), which learns how far the two are apart.
+    /// </summary>
+    /// <param name="modelledW">The uncalibrated model's wall figure for the PC.</param>
+    public Reading Evaluate(Sample s, out MonitorWatts monitors, out double modelledW)
     {
-        var reading = Total(s, out monitors);
+        var reading = Total(s, out monitors, out modelledW);
         return reading.OnBattery ? reading with { PackW = PackWatts(reading, monitors.OwnPlug, s.PlugLoad) } : reading;
     }
 
@@ -129,12 +145,14 @@ public sealed partial class PowerModel
             ? r.TotalW
             : Math.Max(0, r.TotalW - ownPlug);
 
-    private Reading Total(Sample s, out MonitorWatts monitors)
+    private Reading Total(Sample s, out MonitorWatts monitors, out double modelledW)
     {
         var cpu = CpuWatts(s);
         var gpu = GpuWatts(s);
         var display = DisplayModel.PanelWatts(_profile, s);
         monitors = _monitors.Watts(s.DisplayOn);
+        modelledW = double.NaN;                      // a laptop on its battery reads no wall
+
         // Idle is the user away and the PC doing nothing; a load nobody could read counts as none, as its watts do. Idle time
         // nobody reported, with the App closed, comes in as 0, so the PC counts as in use. The card counts busy on any engine:
         // a film keeps only its decoder working, which is no load for its watts but is no idle PC either.
@@ -193,6 +211,7 @@ public sealed partial class PowerModel
         var beforePsu = parts.Sum - monitors.OwnPlug;
         var psuLoss = FromTheWall(beforePsu, isLaptop, s.OnBattery, _psuName) - beforePsu;
         parts = parts with { PsuLoss = psuLoss };
+        modelledW = beforePsu + psuLoss;
 
         // A laptop running on its battery draws through neither a UPS nor a power supply, whatever they read.
         var onItsBattery = isLaptop && s.OnBattery;
@@ -254,6 +273,16 @@ public sealed partial class PowerModel
             var drawn = FromTheWall(output, isLaptop, onBattery: false, s.PsuName);
             var total = drawn + monitors.OwnPlug;
             return Build(s, total, Quality.Measured, WithRest(parts with { PsuLoss = drawn - output }, total), userIdle, TotalSource.PowerSupply);
+        }
+        if (!isLaptop && _wall?.GetWall(CalibrationBuckets.For(s.Brightness, s.DisplayOn)) is { } fit)
+        {
+            // Plan AG: what a smart plug, a UPS or a power meter taught this desktop of its draw at the wall, read off the
+            // model's own wall figure, so the rest and the supply's curve the defaults got wrong stay right once the meter has
+            // gone. It never reads under the parts inside the PC, which the wall draw holds; a monitor with a plug of its own is
+            // added after, as ever. The parts keep their figures and the rest is what the learned draw leaves of them.
+            var inside = cpu + gpu + display + monitors.FromPc;
+            var atTheWall = Math.Max(fit.At(modelledW), inside) + monitors.OwnPlug;
+            return Build(s, atTheWall, Quality.Calibrated, WithRest(parts, atTheWall), userIdle, TotalSource.Model);
         }
         var modelled = beforePsu + psuLoss + monitors.OwnPlug;
         var floored = AtLeastTheDischarge(s, isLaptop, modelled, monitors.OwnPlug);

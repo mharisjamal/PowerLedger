@@ -265,6 +265,11 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>The reset was pressed once; it waits for Reset or Keep.</summary>
     public bool ConfirmingReset { get => _confirmingReset; private set => SetProperty(ref _confirmingReset, value); }
 
+    /// <summary>What the reset asks before it forgets: a laptop learns on battery, a desktop from a measured total (Plan AG).</summary>
+    public string ResetQuestion => _chassis == ChassisKind.Desktop
+        ? "Forget what was learned from the smart plug, UPS or meter?"
+        : "Forget what was learned on battery?";
+
     public string? CalibrationMessage { get => _calibrationMessage; private set => SetProperty(ref _calibrationMessage, value); }
 
     public ICommand ResetCalibration { get; }
@@ -319,9 +324,9 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         _threads.Post(() =>
         {
             ConfirmingReset = false;
-            CalibrationMessage = result.Succeeded
-                ? "Calibration reset. The model learns again the next time the machine runs on battery."
-                : result.Problem;
+            CalibrationMessage = !result.Succeeded ? result.Problem
+                : _chassis == ChassisKind.Desktop ? "Calibration reset. The model learns again while a smart plug, UPS or meter measures this PC."
+                : "Calibration reset. The model learns again the next time the machine runs on battery.";
         });
         await ReadStatusAsync().ConfigureAwait(false);
     }
@@ -338,6 +343,7 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
             if (settings is not null)
             {
                 _chassis = settings.Profile.Chassis;
+                OnPropertyChanged(nameof(ResetQuestion));
                 if (refill || !Service.IsLoaded) Service.Load(settings);
             }
             Notice = settings is null
@@ -367,6 +373,7 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
     private void OnSaved(ServiceSettings settings)
     {
         _chassis = settings.Profile.Chassis;
+        OnPropertyChanged(nameof(ResetQuestion));
         if (_timer is not null) _threads.Background(() => _ = ReadStatusAsync());
     }
 
@@ -421,12 +428,10 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         Service.ShowNut(status.Sources);
         var c = status.Calibration;
         var learned = Format.Duration(c.BatterySeconds / 3600.0);   // seconds on battery, whatever the tick rate
-        // The battery on a desktop is a UPS, which powers more than the machine, so a desktop's readings never use it.
-        // A UPS or power supply reading is measured rather than estimated, so only "not used" always holds, not "estimated".
+        // The battery on a desktop is a UPS, which powers more than the machine, so a desktop's readings never use it: a desktop
+        // learns from a measured total instead (Plan AG).
         Calibration = _chassis == ChassisKind.Desktop
-            ? status.Last?.Quality == Quality.Measured
-                ? "Not used on a desktop: a UPS or power supply measures its readings."
-                : "Not used on a desktop: it has no battery, so its readings are estimated."
+            ? DesktopCalibration(status)
             : c.TrustedBuckets > 0
                 ? $"Learned from {learned} on battery; {c.TrustedBuckets.ToString(_culture)} of {c.Buckets.ToString(_culture)} brightness levels trusted"
                   + (c.RestPerCpuWatt is { } share ? $"; the rest of the laptop adds {share.ToString("0.00", _culture)} W for each CPU watt." : ".")
@@ -436,6 +441,28 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
         Sources = [.. status.Sources.Select(Line)];
         var megabytes = status.DatabaseBytes / (1024.0 * 1024.0);
         Database = (megabytes < 10 ? megabytes.ToString("0.0", _culture) : megabytes.ToString("0", _culture)) + " MB";
+    }
+
+    /// <summary>
+    /// How far a desktop has learned its draw at the wall from a smart plug, a UPS or a power meter (Plan AG): what it learned
+    /// and what the PC draws for each watt the model counts, once anything is trusted; how far it has got while learning; and
+    /// otherwise that a measured total gives its readings now, or that nothing has measured it yet. A service from before
+    /// sends nothing of it, which reads as nothing learned.
+    /// </summary>
+    private string DesktopCalibration(ServiceStatus status)
+    {
+        if (status.Calibration.Wall is { TrustedBuckets: > 0 } learned)
+        {
+            return $"Learned from {Format.Duration(learned.Seconds / 3600.0)} of readings by a smart plug, UPS or meter, so its readings stay calibrated without one"
+                   + (learned.PerModelWatt is { } slope ? $"; the PC draws {slope.ToString("0.00", _culture)} W at the wall for each watt the model counts." : ".");
+        }
+        if (status.Calibration.Wall is { } learning)
+        {
+            return $"Learning from what measures this PC: {Format.Duration(learning.Seconds / 3600.0)} of {Format.Duration(learning.SecondsNeeded / 3600.0)} needed.";
+        }
+        return status.Last?.Quality == Quality.Measured
+            ? "A smart plug, UPS or meter measures its readings."
+            : "A desktop learns from a smart plug, UPS or power meter while one measures it. None has yet, so its readings are estimated.";
     }
 
     private static SourceLine Line(SourceStatus source)

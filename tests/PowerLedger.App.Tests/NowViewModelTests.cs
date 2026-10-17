@@ -522,6 +522,23 @@ public class NowViewModelTests
         model.Status.Calibration.ShouldBe("Desktop · estimated");
     }
 
+    /// <summary>Plan AG: a desktop that learned its draw at the wall from a meter reads calibrated, and says from what.</summary>
+    [Fact]
+    public void A_desktop_calibrated_from_a_meter_says_so_and_never_speaks_of_its_battery()
+    {
+        _link.Settings = ServiceSettings.Default with { Profile = MachineProfile.DefaultDesktop };
+        _link.Status = Statuses.Running() with { Last = Frames.At(Now, quality: Quality.Calibrated) };
+        var model = Model();
+        model.Start();
+        _link.Connect(true);
+
+        _link.Push(Frames.At(Now, quality: Quality.Calibrated));
+
+        model.Status.Calibration.ShouldBe("Desktop · calibrated");
+        model.Live.Eyebrow.ShouldBe("Live · calibrated by a meter · 14:32:07");
+        model.Live.QualityNote.ShouldBe("Model calibrated by a smart plug, UPS or meter · ±10%");
+    }
+
     [Fact]
     public void Losing_the_service_clears_the_live_panel()
     {

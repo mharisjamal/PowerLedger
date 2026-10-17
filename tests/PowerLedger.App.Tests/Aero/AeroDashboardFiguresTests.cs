@@ -22,6 +22,7 @@ public class AeroDashboardFiguresTests
     [InlineData("Live · UPS output · 14:32:07", "Measured by the UPS")]
     [InlineData("Live · smart plug · 14:32:07", "Measured by the smart plug")]
     [InlineData("Live · calibrated model · 14:32:07", "From the sensors, calibrated on battery")]
+    [InlineData("Live · calibrated by a meter · 14:32:07", "From the sensors, calibrated by a meter")]
     [InlineData("Live · estimate · 14:32:07", "Estimated from the CPU and GPU sensors")]
     public void Power_now_says_what_measured_it(string eyebrow, string said)
         => DashboardFigures.MeasuredBy(LivePanel.Waiting with { Watts = 40, Eyebrow = eyebrow }).ShouldBe(said);

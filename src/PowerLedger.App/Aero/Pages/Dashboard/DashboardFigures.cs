@@ -33,6 +33,7 @@ internal static class DashboardFigures
             "management controller" => "Measured by the management controller",
             "smart plug" => "Measured by the smart plug",
             "calibrated model" => "From the sensors, calibrated on battery",
+            "calibrated by a meter" => "From the sensors, calibrated by a meter",
             _ => "Estimated from the CPU and GPU sensors",
         };
     }

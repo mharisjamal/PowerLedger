@@ -898,7 +898,7 @@
                         <Button Style="{StaticResource A.OutlineBtn}" Content="Reset calibration" Command="{Binding ResetCalibration}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0" Visibility="{Binding ConfirmingReset, Converter={StaticResource VisibleWhen}}">
-                        <TextBlock Style="{StaticResource A.Text.Body}" Text="Forget what was learned on battery?" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <TextBlock Style="{StaticResource A.Text.Body}" Text="{Binding ResetQuestion}" VerticalAlignment="Center" Margin="0,0,12,0" />
                         <Button Style="{StaticResource A.OutlineBtn}" Content="Keep" Command="{Binding CancelReset}" Margin="0,0,8,0" />
                         <Button Style="{StaticResource A.AccentBtn}" Content="Reset" Command="{Binding ConfirmReset}" />
                     </StackPanel>

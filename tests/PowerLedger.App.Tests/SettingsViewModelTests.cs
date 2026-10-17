@@ -41,17 +41,18 @@ public class SettingsViewModelTests
         model.Database.ShouldBe("31 MB");
     }
 
+    /// <summary>Plan AG: a desktop learns from a measured total rather than a battery, and is told so.</summary>
     [Fact]
-    public void A_desktop_is_told_calibration_is_not_used_rather_than_learning_on_battery()
+    public void A_desktop_with_nothing_measured_yet_is_told_it_learns_from_a_meter_rather_than_on_battery()
     {
         _link.Settings = ServiceSettings.Default with { Profile = MachineProfile.DefaultDesktop };
         _link.Connect(true);
         var model = Model();
         model.Show();
 
-        model.Calibration.ShouldBe("Not used on a desktop: it has no battery, so its readings are estimated.");
+        model.Calibration.ShouldBe(NothingMeasured);
         _clock.Advance(SettingsViewModel.StatusEvery);
-        model.Calibration.ShouldBe("Not used on a desktop: it has no battery, so its readings are estimated.");
+        model.Calibration.ShouldBe(NothingMeasured);
     }
 
     [Fact]
@@ -63,13 +64,33 @@ public class SettingsViewModelTests
         var model = Model();
         model.Show();
 
-        model.Calibration.ShouldBe("Not used on a desktop: a UPS or power supply measures its readings.");
+        model.Calibration.ShouldBe("A smart plug, UPS or meter measures its readings.");
 
         // A UPS that only gives its load as a share of its rated VA is stored as Estimated, so it still reads so here.
         _link.Status = Statuses.Running() with { Last = Frames.At(Now, quality: Quality.Estimated) with { Total = TotalSource.Ups } };
         _clock.Advance(SettingsViewModel.StatusEvery);
-        model.Calibration.ShouldBe("Not used on a desktop: it has no battery, so its readings are estimated.");
+        model.Calibration.ShouldBe(NothingMeasured);
     }
+
+    [Fact]
+    public void A_desktop_says_how_far_it_has_learned_from_a_meter_and_once_learned_what_the_pc_draws_for_each_modelled_watt()
+    {
+        _link.Settings = ServiceSettings.Default with { Profile = MachineProfile.DefaultDesktop };
+        var running = Statuses.Running();
+        _link.Status = running with { Calibration = running.Calibration with { Wall = new WallCalibrationStatus(600, 1800, 0, 12) } };
+        _link.Connect(true);
+        var model = Model();
+        model.Show();
+
+        model.Calibration.ShouldBe("Learning from what measures this PC: 10m of 30m needed.");
+
+        _link.Status = running with { Calibration = running.Calibration with { Wall = new WallCalibrationStatus(7200, 1800, 2, 12, 1.08) } };
+        _clock.Advance(SettingsViewModel.StatusEvery);
+        model.Calibration.ShouldBe(
+            "Learned from 2h 00m of readings by a smart plug, UPS or meter, so its readings stay calibrated without one; the PC draws 1.08 W at the wall for each watt the model counts.");
+    }
+
+    private const string NothingMeasured = "A desktop learns from a smart plug, UPS or power meter while one measures it. None has yet, so its readings are estimated.";
 
     [Fact]
     public void A_calibrated_laptop_is_told_what_the_rest_of_it_adds_for_each_cpu_watt_once_that_is_learned()
@@ -300,10 +321,25 @@ public class SettingsViewModelTests
         model.ConfirmingReset.ShouldBeFalse();
 
         model.ResetCalibration.Execute(null);
+        model.ResetQuestion.ShouldBe("Forget what was learned on battery?");
         await model.ConfirmResetAsync();
         _link.Writes.ShouldBe(new object[] { "reset" });
         model.ConfirmingReset.ShouldBeFalse();
         model.CalibrationMessage.ShouldBe("Calibration reset. The model learns again the next time the machine runs on battery.");
+    }
+
+    [Fact]
+    public async Task A_desktop_s_reset_speaks_of_what_it_learned_from_a_meter()
+    {
+        _link.Settings = ServiceSettings.Default with { Profile = MachineProfile.DefaultDesktop };
+        _link.Connect(true);
+        var model = Model();
+        model.Show();
+
+        model.ResetCalibration.Execute(null);
+        model.ResetQuestion.ShouldBe("Forget what was learned from the smart plug, UPS or meter?");
+        await model.ConfirmResetAsync();
+        model.CalibrationMessage.ShouldBe("Calibration reset. The model learns again while a smart plug, UPS or meter measures this PC.");
     }
 
     [Fact]
@@ -394,7 +430,7 @@ public class SettingsViewModelTests
         model.Calibration.ShouldBe("Learning on battery: 15m of 30m needed.");   // the service counts seconds, not ticks
 
         model.Service.Chassis = ChassisKind.Desktop;
-        model.Calibration.ShouldBe("Not used on a desktop: it has no battery, so its readings are estimated.");
+        model.Calibration.ShouldBe(NothingMeasured);
     }
 
     [Fact]

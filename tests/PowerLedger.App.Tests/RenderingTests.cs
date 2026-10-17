@@ -716,7 +716,7 @@ public class RenderingTests
                         "Intel Arc graphics", "not on this machine", "no Intel Arc discrete GPU",
                         "UPS", "note", "no UPS found on USB",
                         "Power supply", "working",
-                        "Not used on a desktop: a UPS or power supply measures its readings.",
+                        "A smart plug, UPS or meter measures its readings.",
                     ];
                     foreach (var text in lines)
                     {

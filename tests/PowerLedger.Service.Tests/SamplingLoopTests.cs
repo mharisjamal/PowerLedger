@@ -699,6 +699,36 @@ public class SamplingLoopTests
         loop.Board.Status.ShouldNotBeNull().Last.ShouldNotBeNull().Components.Display.ShouldBe(0);
     }
 
+    /// <summary>Plan AG: a desktop learns its draw at the wall while a smart plug gives the total, and reads calibrated from
+    /// what it learned once the plug has gone; what it learned is saved apart from a laptop's battery learning.</summary>
+    [Fact]
+    public async Task A_desktop_learns_its_draw_at_the_wall_from_a_plug_and_reads_calibrated_once_the_plug_has_gone()
+    {
+        using var t = new TestDatabase();
+        var store = new SettingsStore(new SettingsRepository(t.Db));
+        store.Save(ServiceSettings.Default with { Profile = MachineProfile.DefaultDesktop });
+        store.SaveProfileHash(Facts.Laptop().Hash);
+        var plugged = 1;
+        await using var loop = new Harness(t,
+            options: LoopOptions.Default with { Calibration = new CalibrationOptions(MinBucketSeconds: 5, MinTotalSeconds: 10) },
+            makeSet: _ => new FakeSensorSet((ts, delta) => Samples.At(ts, delta, cpuW: 50) with { PlugW = Volatile.Read(ref plugged) == 1 ? 150 : null }));
+        await loop.StartAsync();
+        await loop.Ticks(12);
+
+        var status = loop.Board.Status.ShouldNotBeNull();
+        (status.Last.ShouldNotBeNull().Total, status.Last.Quality).ShouldBe((TotalSource.Plug, Quality.Measured));
+        status.Calibration.Wall.ShouldNotBeNull().Seconds.ShouldBeGreaterThanOrEqualTo(10);
+
+        Volatile.Write(ref plugged, 0);
+        await loop.Ticks(1);
+
+        var last = loop.Board.Status.ShouldNotBeNull().Last.ShouldNotBeNull();
+        (last.Total, last.Quality).ShouldBe((TotalSource.Model, Quality.Calibrated));
+        last.TotalW.ShouldBe(150, 0.01, "the PC drew the same throughout, so it reads what the plug read");
+        await loop.StopAsync();
+        new CalibrationRepository(t.Db).Load(Facts.Laptop().Hash + CalibrationKeeper.WallSuffix).Buckets.ShouldNotBeEmpty();
+    }
+
     [Fact]
     public async Task The_users_monitor_choices_reach_the_board_from_the_stored_settings_and_from_new_ones()
     {
