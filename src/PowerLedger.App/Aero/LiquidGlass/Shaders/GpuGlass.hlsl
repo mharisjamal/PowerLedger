@@ -1,7 +1,9 @@
 // The liquid glass on the GPU path (GpuGlass.cs): Direct3D 11 shaders over the duplicated desktop, the recipe as
 // Chromium runs it on the GPU, each step landing in an 8 bit texture where Chromium's intermediates are 8 bit:
 //   Bright   brightness(k) on each texel of the box and a margin round it (clamped); a margin texel reads the box
-//            mirrored (Skia's mirror tiling, the edge texel repeated), as Chromium's backdrop blur does.
+//            mirrored (Skia's mirror tiling, the edge texel repeated), as Chromium's backdrop blur does. A piece over
+//            its window's own content (Plan AG: a dialog, a toast) reads the window's composed glass beneath it laid over
+//            the desktop, as the browser's backdrop filter reads the glass painted before the piece.
 //   Across   the Gaussian across, as Skia's GPU blur reads it: the centre texel, then pairs of texels each read through
 //            one bilinear tap at the pair's weighted centre (its linear kernel).
 // Bright and Across leave the rounding to the 8 bit render target, as Chromium's passes do (a value half way between two
@@ -18,6 +20,8 @@
 Texture2D<float4> Desktop : register(t0);   // Bright: the desktop (8 bit sRGB, or scRGB half floats on an HDR monitor)
 Texture2D<float4> Source : register(t1);    // Across: Bright's output; Down: Across's output
 Texture2D<float2> Moves : register(t2);     // Down: each texel's move, from the box's top left
+Texture2D<float4> Under : register(t3);     // Bright, a piece over its window's content: the window's composed glass
+                                            // (premultiplied), the layer the glass beneath it is drawn into
 SamplerState Linear : register(s0);         // bilinear, clamped
 
 cbuffer Glass : register(b0)
@@ -39,7 +43,8 @@ cbuffer Glass : register(b0)
     float4 Visible;    // Down, composed: what its ancestors' clips leave of it (a scrolled page's viewport), in the box's
                        // pixels; outside it, nothing
     float Opacity;     // Down, composed: its ancestors' opacity, a fade
-    float3 Pad2;
+    int2 UnderAt;      // Bright: where the box's top left lies on Under
+    int UnderOn;       // Bright: 1 to lay Under over the desktop (a piece over its window's content), 0 for none
     float4 Taps[16];   // (offset, weight, offset, weight): the pairs' centres in texels, one side
 };
 
@@ -73,11 +78,23 @@ float3 ToSrgb(float3 l)
 }
 
 // A box texel as the browser would have it: 8 bit sRGB. An HDR desktop's scRGB is brought to SDR white, clamped,
-// encoded and rounded, as Windows shows SDR content there.
+// encoded and rounded, as Windows shows SDR content there. Under a piece over its window's content, the window's glass
+// beneath it (premultiplied) is laid over the desktop first; past the layer there is none.
 float3 Fetch(int2 q)
 {
     float3 c = Desktop.Load(int3(clamp(Box + q, int2(0, 0), Limit - 1), 0)).rgb;
     if (SdrWhite > 0) c = Round8(ToSrgb(saturate(c / SdrWhite)));
+    if (UnderOn != 0)
+    {
+        uint w, h;
+        Under.GetDimensions(w, h);
+        int2 u = UnderAt + q;
+        if (all(u >= 0) && u.x < (int)w && u.y < (int)h)
+        {
+            float4 l = Under.Load(int3(u, 0));
+            c = l.rgb + (1 - l.a) * c;
+        }
+    }
     return c;
 }
 

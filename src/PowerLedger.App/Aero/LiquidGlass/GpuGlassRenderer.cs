@@ -22,7 +22,10 @@ internal readonly record struct ToneLayout(int First, int Cols, int Rows, Rect R
     public bool Read => Cols > 0 && Rows > 0;
 }
 
-internal sealed record GpuGlassJob(int Id, Int32Rect Box, IntPtr MapView, Int32Rect Target, float Brightness, double Sigma, GpuGlassShape Shape, bool Composed, int Version);
+/// <summary>One piece to draw. <see cref="Over"/> (Plan AG): the piece floats over its window's own content, and reads the
+/// window's composed glass beneath it (the layer, from <see cref="UnderAt"/>) laid over the desktop.</summary>
+internal sealed record GpuGlassJob(int Id, Int32Rect Box, IntPtr MapView, Int32Rect Target, float Brightness, double Sigma, GpuGlassShape Shape, bool Composed, int Version,
+    bool Over = false, Int32Rect UnderAt = default);
 
 /// <summary>
 /// The GPU path's drawing, on one Direct3D 11 device and only on its monitor's capture thread (the immediate context is
@@ -61,7 +64,8 @@ internal sealed unsafe class GpuGlassRenderer : IDisposable
         public float RadiusTopLeft, RadiusTopRight, RadiusBottomRight, RadiusBottomLeft;
         public float ShapeLeft, ShapeTop, ShapeRight, ShapeBottom;
         public float VisibleLeft, VisibleTop, VisibleRight, VisibleBottom;
-        public float Opacity, Pad2, Pad3, Pad4;
+        public float Opacity;
+        public int UnderAtX, UnderAtY, UnderOn;
         public fixed float Taps[64];
     }
 
@@ -329,8 +333,10 @@ internal sealed unsafe class GpuGlassRenderer : IDisposable
     }
 
     /// <summary>Draws <paramref name="job"/>'s piece onto <paramref name="target"/> (a render target view of its window's
-    /// picture) at its target rectangle: Bright and Across into scratch textures, then Down onto the target.</summary>
-    public bool Render(GpuGlassJob job, IntPtr target)
+    /// picture) at its target rectangle: Bright and Across into scratch textures, then Down onto the target. With
+    /// <paramref name="under"/> (a view of the window's composed glass, for a piece over the window's content), Bright lays
+    /// it over the desktop first, the box's top left at the job's <see cref="GpuGlassJob.UnderAt"/> on it.</summary>
+    public bool Render(GpuGlassJob job, IntPtr target, IntPtr under = default)
     {
         int w = job.Target.Width, h = job.Target.Height;
         if (w <= 0 || h <= 0 || job.MapView == IntPtr.Zero) return false;
@@ -348,6 +354,7 @@ internal sealed unsafe class GpuGlassRenderer : IDisposable
             ShapeLeft = (float)job.Shape.Shape.Left, ShapeTop = (float)job.Shape.Shape.Top, ShapeRight = (float)job.Shape.Shape.Right, ShapeBottom = (float)job.Shape.Shape.Bottom,
             VisibleLeft = (float)job.Shape.Visible.Left, VisibleTop = (float)job.Shape.Visible.Top, VisibleRight = (float)job.Shape.Visible.Right,
             VisibleBottom = (float)job.Shape.Visible.Bottom, Opacity = (float)job.Shape.Opacity,
+            UnderAtX = job.UnderAt.X, UnderAtY = job.UnderAt.Y, UnderOn = under != IntPtr.Zero ? 1 : 0,
         };
         for (var i = 0; i < pairs.Length; i++)
         {
@@ -365,7 +372,9 @@ internal sealed unsafe class GpuGlassRenderer : IDisposable
         RSSetViewport(_context, new D3D11_VIEWPORT { Width = w + 2 * margin, Height = h + 2 * margin, MaxDepth = 1 });
         PSSetShader(_context, _bright);
         PSSetShaderResources(_context, 0, _desktopView);
+        if (under != IntPtr.Zero) PSSetShaderResources(_context, 3, under);
         Draw(_context, 3);
+        if (under != IntPtr.Zero) PSSetShaderResources(_context, 3, IntPtr.Zero);
         // Across: the box's columns, every row of the margin too, into the second.
         OMSetRenderTargets(_context, _blurred.Target);
         (constants.SourceWidth, constants.SourceHeight) = (_brightened.Width, _brightened.Height);

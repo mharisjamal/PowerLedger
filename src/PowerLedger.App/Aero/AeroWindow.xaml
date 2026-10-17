@@ -434,8 +434,8 @@
         <!-- Plan Q §3: while this version is below the data server's minimum, a glass dialog on a scrim covers the page under
              the top bar, whose window buttons stay (the rest of it is disabled), so the window can still go to the tray. -->
         <Grid x:Name="UpdateRequiredCover" Margin="0,86,0,0" Visibility="{Binding UpdateRequired, Converter={StaticResource VisibleWhen}, FallbackValue=Collapsed}">
-            <Border Background="{DynamicResource A.B.Scrim}" />
-            <aero:GlassPanel Style="{StaticResource A.Modal}" AutomationProperties.Name="{Binding RequiredTitle}">
+            <Border x:Name="UpdateScrim" Background="{DynamicResource A.B.Scrim}" />
+            <aero:GlassPanel x:Name="UpdateModal" Style="{StaticResource A.Modal}" AutomationProperties.Name="{Binding RequiredTitle}">
                 <StackPanel>
                     <TextBlock Style="{StaticResource A.Text.Title}" FontSize="{DynamicResource A.T.Modal}" TextWrapping="Wrap" TextTrimming="None" Text="{Binding RequiredTitle}" />
                     <TextBlock Style="{StaticResource A.Text.Secondary}" Margin="0,10,0,0" TextWrapping="Wrap" TextTrimming="None" Text="{Binding RequiredText}" />

@@ -71,6 +71,65 @@ public class LiquidGlassShaderTests(ITestOutputHelper output)
         Share(8).ShouldBeGreaterThan(0.995);
     }
 
+    /// <summary>Plan AG: the recipe over the window's own content beneath a dialog, a toast or a menu (ContentGlass, the
+    /// content laid in through a VisualBrush) draws as Chromium's backdrop filter does over the same picture. The content
+    /// sits in a panel 14 units in from the frame's corner, as the Aero window's stage does: a VisualBrush draws its visual
+    /// with its own offset, which the glass lines up with.</summary>
+    [Theory]
+    [InlineData("a")]
+    [InlineData("d")]
+    public void Over_the_windows_own_content_the_recipe_draws_as_chromium_does(string name)
+    {
+        var scale = ChromiumReference.Cases.Single(c => c.Name == name).Scale;
+        var box = ChromiumReference.DeviceBox(name);
+        var (chromium, w, h) = ChromiumReference.Load(name, "full");
+        const double inset = 14;
+        var drawn = UiHarness.OnUi(() =>
+        {
+            var picture = FakeGlassSource.Picture(box.Width, box.Height, (x, y) => ChromiumReference.Picture(box.X + x, box.Y + y, scale));
+            var content = new Image { Source = picture, Width = box.Width / scale, Height = box.Height / scale, Stretch = Stretch.Fill };
+            RenderOptions.SetBitmapScalingMode(content, BitmapScalingMode.NearestNeighbor);
+            var stage = new Grid { Margin = new Thickness(inset, inset, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Children = { content } };
+            var glass = new ContentGlass
+            {
+                Width = box.Width / scale, Height = box.Height / scale, Margin = new Thickness(inset, inset, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            };
+            var root = new Grid { Background = Brushes.Black, Children = { stage, glass } };
+            VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
+            var size = new Size(inset + glass.Width, inset + glass.Height);
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            glass.AddLayer(stage);
+            glass.Place(new Point(inset, inset), root);
+            UiHarness.PumpUntil(() =>
+            {
+                root.UpdateLayout();
+                return glass.IsReady;
+            }, TimeSpan.FromSeconds(20), "the source map");
+            // The glass is opaque over the opaque picture, so the content under it shows nowhere but past its corners.
+            var offset = (int)Math.Round(inset * scale);
+            var bitmap = new RenderTargetBitmap(offset + box.Width, offset + box.Height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            var pixels = new byte[box.Width * box.Height * 4];
+            bitmap.CopyPixels(new Int32Rect(offset, offset, box.Width, box.Height), pixels, box.Width * 4, 0);
+            return pixels;
+        });
+        var corner = (int)Math.Ceiling(LiquidGlassRecipe.CornerRadius * scale);
+        var errors = new List<int>();
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                if ((x < corner || x >= w - corner) && (y < corner || y >= h - corner)) continue;
+                for (var c = 0; c < 3; c++) errors.Add(Math.Abs(drawn[(y * w + x) * 4 + c] - chromium[(y * w + x) * 4 + c]));
+            }
+        }
+        output.WriteLine($"{name}: {w}x{h} at {scale}, over the window's own content: {Report(errors)}");
+        Share(errors, 1).ShouldBeGreaterThan(0.95);
+        Share(errors, 8).ShouldBeGreaterThan(0.995);
+    }
+
     /// <summary>The recipe on the CPU (what a piece inside another shows, drawn once) against Chromium's own pixels.</summary>
     [Theory]
     [InlineData("a")]

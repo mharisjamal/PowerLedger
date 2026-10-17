@@ -39,6 +39,7 @@ rounded rectangle and nothing else: no tint, shadow, rim or highlight. It isn't 
 | `IsLive` | `bool` | true | false draws nothing and lets the capture go (reduce transparency, a hidden piece) |
 | `Kind` (read only) | `LiquidGlassSourceKind` | `None` | `Live`, `Wallpaper` (the fallback), `Inside` (a piece inside another) or `None` |
 | `InBackdrop` (attached) | `bool` | true | false leaves an element out of what a piece inside another reads (the look sets it on a piece's shadow and glow) |
+| `OverContent` | `bool` | false | Plan AG: the piece floats over its window's own content (a dialog, a toast); see below |
 
 ```xml
 <Grid>
@@ -61,8 +62,28 @@ Pieces side by side, or over one another in one element (a dialog over a page), 
 **The constraint for the look.** On the main path (composed, below), the glass lies beneath the whole window's WPF
 content and the element itself draws nothing. Whatever the look draws over a piece shows over the glass exactly as it
 did over the element: the shadow, the tint, the glow and the content. Anything opaque over a piece hides it, as it would
-in the browser. That includes a pane background, a dense well, a dialog's own frost, or a window background behind the
-region.
+in the browser. That includes a pane background, a dense well, or a window background behind the region.
+
+**Glass over the App's own content** (Plan AG, 2026-10-18). The browser's backdrop filter reads everything painted
+before the piece: over a page, a dialog's glass refracts the page as well as what is behind it. The live capture never
+has the App's own windows (they are left out of it), so a piece's own glass reads only what is behind the window. A
+piece that floats over its window's content therefore takes three things:
+- `ContentGlass`, in the look's frost layer over the piece's backdrop: the window's content beneath the piece (layers of
+  VisualBrushes, such as the stage, and plain ones, such as the scrim) through the same four WPF passes as the effects
+  path, the piece's own source map and corners, lined up where the piece rests (`Place`) when it is laid out, never per
+  frame. A VisualBrush draws its visual with the visual's own offset, so a layer's brush space is its parent's. It is
+  left out of what a piece inside the piece reads (`InBackdrop` false), as the outer backdrop is in Chromium.
+- `OverContent` on its backdrop: on the GPU path in a window DirectComposition serves, the piece is imaged, drawn in WPF's
+  order over what lies beneath it, rather than composed beneath the whole window, where that content would show through
+  it sharp. The window's other pieces stay composed. Its wants are drawn on the window's own thread (`DrawNow`), so at
+  rest the capture thread still looks four times a second. Where no shared picture can be made, it stays composed.
+- On the GPU path its Bright pass lays the window's composed glass beneath it (the layer, premultiplied) over the desktop,
+  so a pane's glass under a dialog is refracted again, as in the browser; it is drawn again whenever that glass is.
+The frost holds the content and the scrim; the piece's own glass the desktop and the glass beneath. Over the mockup's
+board (Edge, 1440 by 900), an empty dialog's glass is within 8 levels of Edge's on 81 % of its pixels clear and 96 % in
+the dark theme's dialog tint, mean 4.0 and 1.6 (the frost before Plan AG, a WPF blur of the stage: 62 and 20). The
+dialogs, the toasts, the update dialog and the menus take it; a menu's frost lays the whole window under it, from a
+window of its own above the window and its glass.
 
 ### Switches
 
@@ -381,5 +402,6 @@ as a median, and the capture thread's own counts carry the comparison.
 | A remote session, WPF in software or below tier 2, no 11_0, three lost devices in a minute | Effects, live capture read back |
 | Screenshots allowed; capture unavailable (older Windows, policy, a rotated monitor, duplication failing); HDR on the effects path | Wallpaper, through the effects |
 | A piece inside another, on any of these | Inside: the outer content beneath it, the recipe on the CPU, one bitmap |
+| A piece over its window's own content (`OverContent`: a dialog, a toast), in a composed window | Imaged, reading the window's composed glass beneath it over the desktop; the look's frost lays the content beneath it through the recipe (ContentGlass) |
 | `IsLive` false (reduce transparency, glass off) | nothing |
 | Every glass window hidden or minimised | the duplication let go, no frames |

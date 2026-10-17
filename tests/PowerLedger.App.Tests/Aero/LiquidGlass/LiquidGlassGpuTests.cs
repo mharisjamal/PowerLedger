@@ -614,6 +614,51 @@ public class LiquidGlassGpuTests(ITestOutputHelper output)
             return 0;
         }));
 
+    /// <summary>
+    /// Plan AG: a piece that floats over its window's own content (a dialog, a toast: <see cref="LiquidGlassBackdrop.OverContent"/>)
+    /// is drawn in WPF's order on the GPU path (imaged), so the content under it never shows through it, while the window's
+    /// other pieces stay composed beneath the window. As the browser's backdrop filter reads the glass painted before it, its
+    /// glass is the recipe over the window's composed glass beneath it (here the page's, over the whole box) laid over the
+    /// desktop; and at rest the capture still waits long for a frame: the window serves the piece's wants on its own thread.
+    /// </summary>
+    [Fact]
+    public void A_piece_over_the_windows_content_is_drawn_in_wpfs_order_reading_the_glass_beneath_it_and_rests_as_the_rest()
+        => UiHarness.OnUi(() => ScreenCapture.Aware(() =>
+        {
+            var picture = FakeGlassSource.Picture(400, 300, (x, y) => ((byte)x, (byte)y, 90));
+            using var scene = Show(picture, 300, 200, 300, 200);
+            var over = new LiquidGlassBackdrop
+            {
+                CornerRadius = new CornerRadius(0), OverContent = true, Width = scene.Glass.Width, Height = scene.Glass.Height,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            };
+            ((Grid)scene.Window.Content).Children.Add(over);
+            UiHarness.PumpUntil(() => scene.Glass.Composed && over.ShowsGpu && Gpu(scene).Frames > 0, TimeSpan.FromSeconds(20), "the page composed and the dialog imaged");
+            UiHarness.Pump(TimeSpan.FromMilliseconds(500));
+            over.Composed.ShouldBeFalse("drawn in WPF's order, over what lies beneath it in the window");
+            scene.Glass.Composed.ShouldBeTrue("the rest stay composed beneath the window");
+            Gpu(scene).ServesItself.ShouldBeTrue("its wants are served on the window's own thread");
+            var page = Gpu(scene).ReadAsync(scene.Glass);
+            var dialog = Gpu(scene).ReadAsync(over);
+            UiHarness.PumpUntil(() => page.IsCompleted && dialog.IsCompleted, TimeSpan.FromSeconds(10), "the read backs");
+            dialog.Result.Length.ShouldBe(page.Result.Length);
+            var dpi = VisualTreeHelper.GetDpi(scene.Window).DpiScaleX;
+            var expected = GlassRecipeCpu.Draw(page.Result, 300, 200, dpi, LiquidGlassRecipe.Brightness, LiquidGlassRecipe.BlurDeviation * dpi, LiquidGlassRecipe.Scale);
+            var errors = Enumerable.Range(0, expected.Length).Where(i => i % 4 != 3).Select(i => Math.Abs(dialog.Result[i] - expected[i])).ToList();
+            var within = errors.Count(e => e <= 8) / (double)errors.Count;
+            output.WriteLine($"the dialog against the recipe over the page's glass: mean {errors.Average():0.000}, within 8 {within:P2}");
+            within.ShouldBeGreaterThan(0.99, "the recipe over the page's glass beneath it");
+            dialog.Result.ShouldNotBe(page.Result, "not the desktop's own glass again");
+
+            var session = Gpu(scene).Session;
+            var (timeouts, watch) = (session.Timeouts, System.Diagnostics.Stopwatch.StartNew());
+            UiHarness.Pump(TimeSpan.FromSeconds(2));
+            var empty = session.Timeouts - timeouts;
+            output.WriteLine($"with a piece over the content, looks that found nothing over {watch.Elapsed.TotalSeconds:0.0} s: {empty}");
+            empty.ShouldBeLessThanOrEqualTo((long)Math.Ceiling(watch.Elapsed.TotalSeconds / MonitorCapture.IdleLook.TotalSeconds) + 1);
+            return 0;
+        }));
+
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
 

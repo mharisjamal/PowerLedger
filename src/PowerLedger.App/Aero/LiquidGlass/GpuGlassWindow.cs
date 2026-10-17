@@ -84,7 +84,7 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
 
     // Composed: DirectComposition and the layer its swap chain shows.
     private GlassCompanion? _companion;
-    private IntPtr _dcomp, _target, _visual, _swapChain, _layer, _layerTarget;
+    private IntPtr _dcomp, _target, _visual, _swapChain, _layer, _layerTarget, _layerView;
     private int _layerWidth, _layerHeight;
     private (int Width, int Height)? _resizeTo;
     private bool _composedFailed;
@@ -195,7 +195,7 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
     /// <summary>The path's state in a line, for the tests and the measurements.</summary>
     internal string State => $"pieces {_pieces.Count} ({_pieces.Values.Count(p => p.Composed)} composed), with maps {_pieces.Values.Count(p => p.MapView != IntPtr.Zero)}, " +
         $"jobs {Volatile.Read(ref _jobs).Length}, layer {_layerWidth}x{_layerHeight}, picture {_pictureWidth}x{_pictureHeight}, locked {_locked}, relock attempts {_attempts}, " +
-        $"can draw {_canDraw}, wants {_wants}, active {_active}, frames {Frames}; imaged " + string.Join(" ", _pieces.Values.Where(p => !p.Composed).Select(p => $"{p.Box.X},{p.Box.Y},{p.Box.Width}x{p.Box.Height}[{Who(p)}]")) +
+        $"can draw {_canDraw}, wants {_wants}, active {_active}, picture refused {_pictureFailed} ({PictureRefusal}), frames {Frames}; imaged " + string.Join(" ", _pieces.Values.Where(p => !p.Composed).Select(p => $"{p.Box.X},{p.Box.Y},{p.Box.Width}x{p.Box.Height}[{Who(p)}]")) +
         "; composed " + string.Join(" ", _pieces.Values.Where(p => p.Composed).Select(p => $"{p.Box.X},{p.Box.Y},{p.Box.Width}x{p.Box.Height}[{Who(p)}]"));
 
     private static string Who(Piece p)
@@ -294,10 +294,22 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
         _dispatcher.BeginInvoke(DispatcherPriority.Loaded, DrawNow);
     }
 
+    /// <summary>A piece's way of showing changed (<see cref="LiquidGlassBackdrop.OverContent"/>): every piece laid out again.
+    /// On the UI thread.</summary>
+    public void Rearrange()
+    {
+        if (_disposed) return;
+        Arrange();
+        Publish();
+        if (_pieces.Values.Any(p => p.Composed)) DrawSoon();
+    }
+
     public void Remove(LiquidGlassBackdrop piece)
     {
         if (!_pieces.Remove(piece, out var p)) return;
         _clearLayer = true;
+        // A picture refused for the last piece over the content is tried again for the next (a passing refusal).
+        if (_pictureFailed && !_pieces.Values.Any(q => q.Element.OverContent)) _pictureFailed = false;
         Arrange();
         // The capture thread reads the published pieces under the GPU lock: once the piece is off them, its map can go.
         Publish();
@@ -377,8 +389,9 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
             foreach (var job in Volatile.Read(ref _jobs))
             {
                 // A composed piece drawn over (a pane redrawn under its card) is drawn again after it.
-                var due = clear && job.Composed || !_drawn.TryGetValue(job.Id, out var version) || version != job.Version || _pending.Any(c => Touches(c, job.Box))
-                    || (job.Composed && composed.Any(t => Touches(t, job.Target)));
+                // A piece over the window's content reads the composed glass beneath it: drawn again after any of that is.
+                var due = clear && (job.Composed || job.Over) || !_drawn.TryGetValue(job.Id, out var version) || version != job.Version || _pending.Any(c => Touches(c, job.Box))
+                    || (job.Composed && composed.Any(t => Touches(t, job.Target))) || (job.Over && composed.Any(t => Touches(t, job.UnderAt)));
                 if (!due || job.Target.Width <= 0) continue;
                 if (job.Composed)
                 {
@@ -392,7 +405,7 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
                         waiting = true;
                         continue;
                     }
-                    if (!renderer.Render(job, _pictureTarget)) continue;
+                    if (!renderer.Render(job, _pictureTarget, job.Over ? _layerView : IntPtr.Zero)) continue;
                     imaged.Add(job.Target);
                 }
                 _drawn[job.Id] = job.Version;
@@ -664,9 +677,10 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
         _resizeTo = null;
         var (device, _) = _session.Device();
         if (device == IntPtr.Zero) return;
+        CaptureNative.Release(_layerView);
         CaptureNative.Release(_layerTarget);
         CaptureNative.Release(_layer);
-        _layer = _layerTarget = IntPtr.Zero;
+        _layer = _layerTarget = _layerView = IntPtr.Zero;
         if (size.Width != _layerWidth || size.Height != _layerHeight)
         {
             if (ResizeBuffers(_swapChain, (uint)size.Width, (uint)size.Height) < 0) return;
@@ -679,6 +693,8 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
         unsafe
         {
             if (GpuNative.CreateTexture2D(device, desc, null, out _layer) < 0 || CreateRenderTargetView(device, _layer, out _layerTarget) < 0) return;
+            // What a piece over the window's content reads of the glass beneath it (Plan AG); without it, none.
+            if (CreateShaderResourceView(device, _layer, out _layerView) < 0) _layerView = IntPtr.Zero;
         }
         (_layerWidth, _layerHeight) = size;
         _clearLayer = true;
@@ -795,8 +811,8 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
     /// <summary>Under the GPU lock.</summary>
     private void DropLayer()
     {
-        foreach (var p in new[] { _layerTarget, _layer, _swapChain, _visual, _target, _dcomp }) CaptureNative.Release(p);
-        _layerTarget = _layer = _swapChain = _visual = _target = _dcomp = IntPtr.Zero;
+        foreach (var p in new[] { _layerView, _layerTarget, _layer, _swapChain, _visual, _target, _dcomp }) CaptureNative.Release(p);
+        _layerView = _layerTarget = _layer = _swapChain = _visual = _target = _dcomp = IntPtr.Zero;
         _layerWidth = _layerHeight = 0;
     }
 
@@ -883,8 +899,7 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
         var device9 = device == IntPtr.Zero ? IntPtr.Zero : D3D9Bridge.For(luid);
         if (device9 == IntPtr.Zero)
         {
-            Failed = true;
-            Changed?.Invoke();
+            PictureRefused(device == IntPtr.Zero ? "no device" : "no Direct3D 9Ex device");
             return;
         }
         var desc = new CaptureNative.D3D11_TEXTURE2D_DESC
@@ -895,13 +910,18 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
         IntPtr picture = IntPtr.Zero, target = IntPtr.Zero, resource = IntPtr.Zero, texture9 = IntPtr.Zero, surface9 = IntPtr.Zero;
         unsafe
         {
-            if (GpuNative.CreateTexture2D(device, desc, null, out picture) < 0 || CreateRenderTargetView(device, picture, out target) < 0
-                || CaptureNative.QueryInterface(picture, IID_IDXGIResource, out resource) < 0 || GetSharedHandle(resource, out var shared) < 0
-                || CreateSharedTexture9(device9, (uint)width, (uint)height, shared, out texture9) < 0 || GetSurfaceLevel(texture9, out surface9) < 0)
+            var shared = IntPtr.Zero;
+            int hr;
+            var step = (hr = GpuNative.CreateTexture2D(device, desc, null, out picture)) < 0 ? "the texture"
+                : (hr = CreateRenderTargetView(device, picture, out target)) < 0 ? "its target"
+                : (hr = CaptureNative.QueryInterface(picture, IID_IDXGIResource, out resource)) < 0 ? "its resource"
+                : (hr = GetSharedHandle(resource, out shared)) < 0 ? "its shared handle"
+                : (hr = CreateSharedTexture9(device9, (uint)width, (uint)height, shared, out texture9)) < 0 ? "the Direct3D 9 texture"
+                : (hr = GetSurfaceLevel(texture9, out surface9)) < 0 ? "its surface" : null;
+            if (step != null)
             {
                 foreach (var p in new[] { surface9, texture9, resource, target, picture }) CaptureNative.Release(p);
-                Failed = true;
-                Changed?.Invoke();
+                PictureRefused(FormattableString.Invariant($"{step}: 0x{hr:X8}"));
                 return;
             }
         }
@@ -921,6 +941,33 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
         _canDraw = _image.IsFrontBufferAvailable;
         Want();
     }
+
+    /// <summary>No shared picture could be made. A window DirectComposition serves has one only for its pieces over its own
+    /// content, which stay composed instead (their content then shows through them, as before Plan AG); any other window
+    /// takes the CPU path.</summary>
+    private void PictureRefused(string why)
+    {
+        PictureRefusal = why;
+        LiquidGlassSources.Log?.Invoke($"Liquid glass: no shared picture ({why})");
+        if (_dcomp != IntPtr.Zero && !_composedFailed)
+        {
+            _pictureFailed = true;
+            _dispatcher.BeginInvoke(Rearrange);
+            return;
+        }
+        Failed = true;
+        Changed?.Invoke();
+    }
+
+    /// <summary>True once a shared picture was refused in a window DirectComposition serves: its pieces over its content
+    /// are composed until none is left, and the next is tried imaged again.</summary>
+    private bool _pictureFailed;
+
+    /// <summary>Why the last shared picture was refused, for the tests and a feedback report; null while none was.</summary>
+    internal string? PictureRefusal { get; private set; }
+
+    /// <summary>Where the window's client area starts on the screen, as the last arrangement found it: the layer's top left.</summary>
+    private System.Drawing.Point _clientOrigin;
 
     /// <summary>Under the GPU lock.</summary>
     private void DropPicture()
@@ -946,27 +993,31 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
     /// <summary>
     /// Decides how each piece shows and where it is drawn. In a window DirectComposition serves, every piece is composed,
     /// at its place in the client area, in the order WPF draws them (the visual tree's), so a piece over another (a card
-    /// on a page, the grip by a pane, a dialog) is drawn over its glass. What WPF draws of the lower piece over that spot
-    /// (a scrolled pane's content under the grip) then shows over the upper glass rather than under it: the browser's
+    /// on a page, the grip by a pane) is drawn over its glass. What WPF draws of the lower piece over that spot (a
+    /// scrolled pane's content under the grip) then shows over the upper glass rather than under it: the browser's
     /// backdrop filter reads everything painted before the piece, the lower piece's content too, so the upper glass
-    /// showing it is as near as a layer beneath WPF can come. A dialog or a toast lays its own frosted copy of the stage
-    /// over its glass (AeroWindow.Frost), which hides it there anyway. Imaged pieces (a window DirectComposition can't
-    /// serve) are laid out on the shared picture in rows, tallest first; the picture is made again if it has grown too
-    /// small.
+    /// showing it is as near as a layer beneath WPF can come. A piece that floats over the window's content (Plan AG: a
+    /// dialog, a toast; <see cref="LiquidGlassBackdrop.OverContent"/>) is imaged instead, so WPF draws its glass in its
+    /// order, over the content beneath it, and the look lays that content under it through the recipe (ContentGlass); where
+    /// the window can't have a shared picture it stays composed. Imaged pieces (those, and every piece of a window
+    /// DirectComposition can't serve) are laid out on the shared picture in rows, tallest first; the picture is made again
+    /// if it has grown too small.
     /// </summary>
     private void Arrange()
     {
         var composable = MakeComposition();
         var client = new System.Drawing.Point();
         ClientToScreen(_hwnd, ref client);
+        _clientOrigin = client;
         var imaged = new List<Piece>();
         var order = 0;
         foreach (var p in _pieces.Values.OrderBy(TreeOrder, Comparer<IReadOnlyList<int>>.Create(Compare)))
         {
             p.Order = order++;
             if (p.Box.Width <= 0 || p.Box.Height <= 0) continue;
-            if (!composable)
+            if (!composable || (p.Element.OverContent && !_pictureFailed))
             {
+                if (p.Composed) _clearLayer = true;   // its glass leaves the layer
                 imaged.Add(p);
                 p.Composed = false;
                 continue;
@@ -1041,15 +1092,23 @@ internal sealed class GpuGlassWindow : IGpuGlassConsumer, IDisposable
     private void Publish()
     {
         var jobs = new List<GpuGlassJob>();
+        // A piece over the window's content is drawn on this thread too (DrawNow: the picture is this thread's to lock),
+        // so at rest the capture thread waits long for a frame with one on show, as it does with none.
+        var servesItself = true;
         foreach (var p in _pieces.Values.OrderBy(p => p.Order))
         {
             if (p.MapView == IntPtr.Zero || p.Target.Width <= 0) continue;
             // Composed pieces take their own shape, clip and fade; an imaged piece's are WPF's.
-            jobs.Add(new GpuGlassJob(p.Id, p.Box, p.MapView, p.Target, p.Brightness, p.Sigma, p.Composed ? p.Shape : GpuGlassShape.Whole(p.Box.Width, p.Box.Height), p.Composed, p.Version));
+            // A piece over the window's content, imaged in a window that composes the rest, reads their glass beneath it.
+            var over = !p.Composed && p.Element.OverContent && _dcomp != IntPtr.Zero;
+            var underAt = over ? new Int32Rect(p.Box.X - _clientOrigin.X, p.Box.Y - _clientOrigin.Y, p.Box.Width, p.Box.Height) : default;
+            jobs.Add(new GpuGlassJob(p.Id, p.Box, p.MapView, p.Target, p.Brightness, p.Sigma, p.Composed ? p.Shape : GpuGlassShape.Whole(p.Box.Width, p.Box.Height), p.Composed, p.Version,
+                over, underAt));
+            servesItself &= p.Composed || p.Element.OverContent;
         }
         Volatile.Write(ref _jobs, jobs.ToArray());
         Volatile.Write(ref _areas, jobs.Select(j => j.Box).ToArray());
-        _servesItself = jobs.TrueForAll(j => j.Composed);
+        _servesItself = servesItself;
         Want();
         Changed?.Invoke();
     }

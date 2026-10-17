@@ -49,6 +49,9 @@ internal sealed class LiquidGlassBackdrop : FrameworkElement
     public static readonly DependencyProperty IsLiveProperty = DependencyProperty.Register(nameof(IsLive), typeof(bool),
         typeof(LiquidGlassBackdrop), new FrameworkPropertyMetadata(true, (d, _) => ((LiquidGlassBackdrop)d).Attach()));
 
+    public static readonly DependencyProperty OverContentProperty = DependencyProperty.Register(nameof(OverContent), typeof(bool),
+        typeof(LiquidGlassBackdrop), new FrameworkPropertyMetadata(false, (d, _) => ((LiquidGlassBackdrop)d)._gpu?.Rearrange()));
+
     private static readonly DependencyPropertyKey KindKey = DependencyProperty.RegisterReadOnly(nameof(Kind), typeof(LiquidGlassSourceKind),
         typeof(LiquidGlassBackdrop), new PropertyMetadata(LiquidGlassSourceKind.None));
 
@@ -123,6 +126,15 @@ internal sealed class LiquidGlassBackdrop : FrameworkElement
 
     /// <summary>False draws nothing and lets go of the capture (reduce transparency, a hidden piece).</summary>
     public bool IsLive { get => (bool)GetValue(IsLiveProperty); set => SetValue(IsLiveProperty, value); }
+
+    /// <summary>
+    /// The piece floats over its window's own content (Plan AG: a dialog, a toast), which the look lays under it through
+    /// the recipe (<see cref="ContentGlass"/>). On the GPU path its glass is then imaged, drawn in WPF's order over what lies
+    /// beneath it in the window, as the browser draws a backdrop filter over the page, rather than composed beneath the
+    /// whole window, where that content would show through it. False by default; nothing changes off the GPU path, where
+    /// every piece is drawn in WPF's order already.
+    /// </summary>
+    public bool OverContent { get => (bool)GetValue(OverContentProperty); set => SetValue(OverContentProperty, value); }
 
     /// <summary>What the piece shows now: the live screen, the wallpaper, or nothing yet.</summary>
     public LiquidGlassSourceKind Kind => (LiquidGlassSourceKind)GetValue(KindProperty);

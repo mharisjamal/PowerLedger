@@ -6,7 +6,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using PowerLedger.App.Aero;
 
@@ -114,6 +113,8 @@ internal partial class AeroWindow
             if (OpenMenu == menu) OpenMenu = null;
             if (trigger.ContextMenu == menu) trigger.ContextMenu = null;
         };
+        // Its glass over this window refracts this window's content (Plan AG), lined up where it rests once it is laid out.
+        menu.Opened += (_, _) => Dispatcher.BeginInvoke(() => FrostMenu(menu), DispatcherPriority.Loaded);
         trigger.ContextMenu = menu;   // the menu finds the window's styles through its owner
         OpenMenu = menu;
         menu.IsOpen = true;
@@ -231,7 +232,7 @@ internal partial class AeroWindow
         }
         AeroMotion.Fade(modal, OpacityProperty, 1, AeroMotion.Modal, AeroMotion.Glide, from: 0);
         FollowShapeFor(AeroMotion.MoveMs(AeroMotion.Modal));   // the window's shape grows with it out of the trigger
-        Frost(modal);
+        Frost(modal, Scrim);
         _modal = modal;
         _modalFrom = trigger;
         _modalClosed = closed;
@@ -285,7 +286,7 @@ internal partial class AeroWindow
         AeroMotion.Move(scale, ScaleTransform.ScaleXProperty, 1, AeroMotion.Toast, AeroMotion.Spring, from: .9);
         AeroMotion.Move(scale, ScaleTransform.ScaleYProperty, 1, AeroMotion.Toast, AeroMotion.Spring, from: .9);
         FollowShapeFor(AeroMotion.MoveMs(AeroMotion.Toast));
-        Frost(toast);
+        Frost(toast, Scrim, ModalHost);
         UIElementAutomationPeer.CreatePeerForElement(toast)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         _toast = toast;
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(AeroMotion.ToastHold) };
@@ -301,46 +302,83 @@ internal partial class AeroWindow
         _toastTimer.Start();
     }
 
-    // ---------------------------------------------------------------- frost for what floats
+    // ---------------------------------------------------------------- what floats over the window's own content
 
     /// <summary>
-    /// What a dialog or a toast floats over: the window's own stage under it, in its frost layer over the engine's
-    /// backdrop (which shows what is behind the window, not the window's own panes), blurred by the recipe's deviation of
-    /// 2 (a WPF radius of 6), so the panes behind read through the glass as the browser's backdrop filter reads the page.
-    /// BlurEffect is kept to these small surfaces (CLAUDE.md), and the view of the stage is lined up when the pane is laid
-    /// out or the window resized, never per frame.
+    /// What a dialog or a toast floats over (Plan AG, Aero item 3): the window's own content beneath it (the stage, the
+    /// scrim, and under a toast an open dialog), laid in its frost layer through the recipe (ContentGlass: brightness, the
+    /// blur and the turbulence's bend, as the piece's own glass bends what is behind the window), so the panes refract
+    /// through the glass as the browser's backdrop filter refracts the page. Its own glass is drawn in WPF's order, over that
+    /// content, rather than beneath the whole window (LiquidGlassBackdrop.OverContent), so nothing of the page shows through
+    /// it sharp. The content is lined up with the piece where it rests (its layout place, never the spring's transform)
+    /// when it is laid out or the window resized, never per frame.
     /// </summary>
-    private void Frost(GlassPanel pane)
+    /// <param name="scrim">The scrim under it, a layer the same everywhere (its brush and fade bound to the scrim's own).</param>
+    /// <param name="dialogs">Under a toast, the dialogs, which may be open under it.</param>
+    private void Frost(GlassPanel pane, Border scrim, Visual? dialogs = null)
     {
         pane.ApplyTemplate();
         if (pane.Template?.FindName("PART_Frost", pane) is not Border host) return;
-        const double bleed = 40;
-        // The window's ground, then its room (the backdrop), then the stage: the stage alone is see-through between its panes.
-        var room = new VisualBrush(Room) { ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
-        var brush = new VisualBrush(Stage) { ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.Fill };
-        var layers = new Grid { Margin = new Thickness(-bleed), IsHitTestVisible = false };
-        layers.SetBinding(Panel.BackgroundProperty, new System.Windows.Data.Binding(nameof(Background)) { Source = this });
-        layers.Children.Add(new System.Windows.Shapes.Rectangle { Fill = room });
-        layers.Children.Add(new System.Windows.Shapes.Rectangle { Fill = brush });
-        layers.Effect = new BlurEffect { Radius = 3 * LiquidGlassRecipe.BlurDeviation, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance };
-        host.Child = layers;
+        if (pane.Template.FindName("PART_Backdrop", pane) is LiquidGlassBackdrop backdrop) backdrop.OverContent = true;
+        var glass = new ContentGlass();
+        glass.SetBinding(ContentGlass.CornerRadiusProperty, new System.Windows.Data.Binding(nameof(GlassPanel.CornerRadius)) { Source = pane });
+        glass.AddLayer(Room);
+        glass.AddLayer(Stage);
+        glass.AddPlain(Plain(scrim));
+        if (dialogs != null) glass.AddLayer(dialogs);
+        host.Child = glass;
         void Align()
         {
             if (!pane.IsLoaded || pane.ActualWidth <= 0) return;
-            var r = pane.CornerRadius.TopLeft;
-            host.Clip = new RectangleGeometry(new Rect(host.RenderSize), r, r);
-            // Where the pane sits over the stage at rest: its layout place, without the spring's transform.
-            var at = pane.TranslatePoint(new Point(0, 0), Layer);
-            if (pane.RenderTransform is TransformGroup { Value: var m } && !m.IsIdentity) at = new Point(at.X - m.OffsetX, at.Y - m.OffsetY);
-            var stageAt = Stage.TranslatePoint(new Point(0, 0), Layer);
-            brush.Viewbox = new Rect(at.X - stageAt.X - bleed, at.Y - stageAt.Y - bleed, pane.ActualWidth + 2 * bleed, pane.ActualHeight + 2 * bleed);
-            var roomAt = Room.TranslatePoint(new Point(0, 0), Layer);
-            room.Viewbox = new Rect(at.X - roomAt.X - bleed, at.Y - roomAt.Y - bleed, pane.ActualWidth + 2 * bleed, pane.ActualHeight + 2 * bleed);
+            glass.Place(LaidAt(pane, Root), Root);
         }
         SizeChangedEventHandler resized = (_, _) => Align();
         pane.SizeChanged += resized;
         pane.Loaded += (_, _) => Align();
         SizeChanged += resized;
         pane.Unloaded += (_, _) => SizeChanged -= resized;   // a toast or dialog gone lets go of the window
+    }
+
+    /// <summary>A layer the same everywhere (a scrim): its brush and its fade, bound to <paramref name="border"/>'s own.</summary>
+    private static System.Windows.Shapes.Rectangle Plain(Border border)
+    {
+        var plain = new System.Windows.Shapes.Rectangle();
+        plain.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding(nameof(Border.Background)) { Source = border });
+        plain.SetBinding(OpacityProperty, new System.Windows.Data.Binding(nameof(Opacity)) { Source = border });
+        plain.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = border });
+        return plain;
+    }
+
+    /// <summary>Where <paramref name="element"/> rests in <paramref name="ancestor"/>'s coordinates: its layout place, the
+    /// offsets down the tree, leaving out every transform (a dialog springing out of its trigger, a menu dropping in).</summary>
+    internal static Point LaidAt(Visual element, Visual ancestor)
+    {
+        var at = new Vector();
+        for (Visual? node = element; node != null && !ReferenceEquals(node, ancestor); node = VisualTreeHelper.GetParent(node) as Visual)
+            at += VisualTreeHelper.GetOffset(node);
+        return new Point(at.X, at.Y);
+    }
+
+    /// <summary>
+    /// A menu floats over the window's content in a window of its own, above this one and its glass: its own glass (the
+    /// recipe from what is behind both windows) hides this window under it, and its frost layer lays this window's content
+    /// there through the recipe (Plan AG), lined up where the menu rests when it opens.
+    /// </summary>
+    private void FrostMenu(ContextMenu menu)
+    {
+        if (menu.Template?.FindName("PART_Glass", menu) is not GlassPanel pane) return;
+        pane.ApplyTemplate();
+        if (pane.Template?.FindName("PART_Frost", pane) is not Border host) return;
+        var glass = host.Child as ContentGlass;
+        if (glass is null)
+        {
+            glass = new ContentGlass();
+            glass.SetBinding(ContentGlass.CornerRadiusProperty, new System.Windows.Data.Binding(nameof(GlassPanel.CornerRadius)) { Source = pane });
+            glass.AddLayer(Root);
+            host.Child = glass;
+        }
+        if (PresentationSource.FromVisual(pane)?.RootVisual is not Visual popup || PresentationSource.FromVisual(Root) is null) return;
+        var onScreen = popup.PointToScreen(LaidAt(pane, popup));
+        glass.Place(Root.PointFromScreen(onScreen), Root);
     }
 }

@@ -65,6 +65,7 @@ internal partial class AeroWindow : Window, IShellWindow
         _backdrop = new Backdrop(this, Room, _glass, () => theme.Current, onScreen: true, stage: Stage);
         UpdateRequiredCover.DataContext = updates;
         UpdateCover.Attach(UpdateRequiredCover, [Side, SearchGlass, BellPill, OverlayButton, HouseholdButton, Banners, Pages], UpdateNowButton);
+        Frost(UpdateModal, UpdateScrim);   // a dialog over the page, as any other (Plan AG)
         _size = new Extent(Width, Height);
         _minimum = new Extent(MinWidth, MinHeight);
         ShowIntro();
