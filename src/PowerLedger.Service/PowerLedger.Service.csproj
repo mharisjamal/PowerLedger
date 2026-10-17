@@ -17,6 +17,8 @@
          every build runs the AOT analysers over the service's own code (warnings are errors) and runs with the switches a
          native build has, reflection-based JSON off among them. -->
     <PublishAot>true</PublishAot>
+    <!-- Binding configuration to options goes through generated code, not reflection (PublishAot turns it on; said here). -->
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
     <!-- The one warning left is a library's, not the service's: Serilog's path that captures an object's properties for a
          {@...} message template uses reflection, and the service's logs have no such template. ILC reports it as IL2104;
          it stays a warning, shown in every publish, rather than failing one. -->
