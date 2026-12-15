@@ -306,6 +306,20 @@ public class SampleValidatorTests
     }
 
     [Theory]
+    [InlineData(5001.0)]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    public void A_smart_plug_reading_outside_a_ups_s_range_is_dropped_and_the_tick_marked_suspect(double watts)
+    {
+        // The model takes a plug's reading as the whole PC's draw (Plan AG), so it has the ceiling a UPS's has.
+        var validator = new SampleValidator();
+        var checked_ = validator.Validate(Raw() with { PlugW = watts });
+        checked_.PlugW.ShouldBeNull();
+        checked_.Suspect.ShouldBeTrue();
+        validator.Validate(Raw() with { PlugW = 230 }).PlugW.ShouldBe(230);
+    }
+
+    [Theory]
     [InlineData(2001.0)]
     [InlineData(-1.0)]
     [InlineData(double.NaN)]

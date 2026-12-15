@@ -159,6 +159,32 @@ internal sealed class FakeLink : IServiceLink
         return Task.FromResult(new BrowseOutcome(FoundPcs, null));
     }
 
+    /// <summary>Each address the App asked to look for smart plugs at, null for the whole network (Plan AG).</summary>
+    public List<string?> PlugFinds { get; } = [];
+
+    /// <summary>What looking for smart plugs comes back as.</summary>
+    public FoundPlugsOutcome FoundPlugsAnswer { get; set; } = new([], "No plug PowerLedger can read answered.");
+
+    /// <summary>Each plug the App asked to read, with the settings it sent.</summary>
+    public List<PlugSettings> PlugReads { get; } = [];
+
+    /// <summary>What reading a plug comes back as.</summary>
+    public Func<PlugSettings, PlugOutcome> PlugReadAnswer { get; set; } = _ => new PlugOutcome(true, "", 63.2, "PC plug");
+
+    public Task<FoundPlugsOutcome> FindPlugsAsync(string? address, CancellationToken cancel = default)
+    {
+        if (!IsConnected) return Task.FromResult(FoundPlugsOutcome.NotConnected);
+        PlugFinds.Add(address);
+        return Task.FromResult(FoundPlugsAnswer);
+    }
+
+    public Task<PlugOutcome> ReadPlugAsync(PlugSettings plug, CancellationToken cancel = default)
+    {
+        if (!IsConnected) return Task.FromResult(PlugOutcome.NotConnected);
+        PlugReads.Add(plug);
+        return Task.FromResult(PlugReadAnswer(plug));
+    }
+
     public Task<HouseholdOutcome> AddPcAsync(string instanceId, CancellationToken cancel = default) => Household(instanceId);
 
     public Task<HouseholdOutcome> StartCodePairingAsync(CancellationToken cancel = default) => Household("startCodePairing");

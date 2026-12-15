@@ -19,6 +19,15 @@ public class WorkstationSourcesTests
     }
 
     [Fact]
+    public void The_assembled_set_has_the_smart_plug_source_and_reads_no_plug_unless_one_is_set_up()
+    {
+        using var sensors = MachineSensors.Create(() => true, () => false);
+
+        sensors.Sampler.Health.Single(h => h.Name == "plug").Unavailable.ShouldBe("no smart plug is set up");
+        sensors.Read(DateTimeOffset.UtcNow, 1.0).PlugW.ShouldBeNull();
+    }
+
+    [Fact]
     public void The_real_power_meters_never_throw_and_a_battery_s_is_never_read_as_the_machine_s()
     {
         using var source = new PowerMeterSource();

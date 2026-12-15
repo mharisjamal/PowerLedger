@@ -369,16 +369,23 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
                 ? "brightness assumed"
                 : counted.Exists(monitor => monitor.RefreshWatts >= MonitorRow.LeastRefreshWatts) ? "estimated" : null;
         var desktop = _settings?.Profile.Chassis == ChassisKind.Desktop;
-        // A UPS or a power supply that gives the total is a power sensor, whatever the machine's own rails report.
+        // A UPS, a power supply or a smart plug that gives the total is a power sensor, whatever the machine's own rails report.
         IsSensorless = !Supported(status, "energy-meter") && (desktop || !Supported(status, "battery"))
                        && status.Last?.Total is not (TotalSource.Ups or TotalSource.PowerSupply or TotalSource.PowerSupplyWall
-                           or TotalSource.PowerMeter or TotalSource.Bmc);
+                           or TotalSource.PowerMeter or TotalSource.Bmc or TotalSource.Plug);
         var interval = _settings?.SampleIntervalSeconds ?? 1;
         // Seconds on battery, whatever the tick rate (the service reads every five seconds while nobody watches).
         var learned = Format.Duration(status.Calibration.BatterySeconds / 3600.0);
         var needed = Format.Duration(status.Calibration.SecondsNeeded / 3600.0);
-        // A UPS or power supply reading is measured rather than estimated, so a desktop is not always either.
-        var calibration = desktop ? status.Last?.Quality == Quality.Measured ? "Desktop · measured" : "Desktop · estimated"
+        // A UPS or power supply reading is measured rather than estimated, and one that taught a desktop its draw at the wall
+        // leaves it calibrated once it has gone (Plan AG), so a desktop is not always either.
+        var calibration = desktop
+            ? status.Last?.Quality switch
+            {
+                Quality.Measured => "Desktop · measured",
+                Quality.Calibrated => "Desktop · calibrated",
+                _ => "Desktop · estimated",
+            }
             : status.Calibration.TrustedBuckets > 0 ? $"Calibration {learned} on battery"
             : $"Calibrating · {learned} of {needed} on battery";
         Status = new StatusLine(
@@ -532,30 +539,37 @@ internal sealed partial class NowViewModel : ObservableObject, IDisposable
         }
         if (frame.Total == TotalSource.PowerMeter) return "This PC's own power meter reading · " + samples;
         if (frame.Total == TotalSource.Bmc) return "This PC's management controller reading · " + samples;
+        if (frame.Total == TotalSource.Plug) return "Smart plug reading at the wall · " + samples;
+        // A desktop calibrates from a measured total, never from its battery (Plan AG).
+        var learnedFrom = Desktop ? "Model calibrated by a smart plug, UPS or meter" : "Model with a baseline learned on battery";
         return (frame.Quality, frame.Components.Monitors > 0) switch
         {
             (Quality.Measured, false) => "Windows battery report · " + samples,
             (Quality.Measured, true) => "Windows battery report, with the monitors' own figures · " + samples,
-            (Quality.Calibrated, false) => "Model with a baseline learned on battery · ±10%",
-            (Quality.Calibrated, true) => "Model with a baseline learned on battery, ±10%, plus the monitors' own figures",
+            (Quality.Calibrated, false) => learnedFrom + " · ±10%",
+            (Quality.Calibrated, true) => learnedFrom + ", ±10%, plus the monitors' own figures",
             (_, false) => "Model from the sensors and the machine profile · ±20%",
             (_, true) => "Model from the sensors and the machine profile, ±20%, plus the monitors' own figures",
         };
     }
 
+    /// <summary>The settings say this PC is a desktop, which calibrates from a measured total rather than a battery.</summary>
+    private bool Desktop => _settings?.Profile.Chassis == ChassisKind.Desktop;
+
     /// <summary>What gave the total, over the eyebrow. A frame from a service from before the sources says the model, and
-    /// its quality still tells a battery reading from a modelled one.</summary>
-    private static string Source(ReadingFrame frame) => frame.Total switch
+    /// its quality still tells a battery reading from a modelled one; a desktop's calibrated model learned from a meter.</summary>
+    private string Source(ReadingFrame frame) => frame.Total switch
     {
         TotalSource.Ups => "UPS output",
         TotalSource.PowerSupply or TotalSource.PowerSupplyWall => "power supply reading",
         TotalSource.PlatformMeter => "platform meter",
         TotalSource.PowerMeter => "power meter reading",
         TotalSource.Bmc => "management controller",
+        TotalSource.Plug => "smart plug",
         _ => frame.Quality switch
         {
             Quality.Measured => "battery discharge",
-            Quality.Calibrated => "calibrated model",
+            Quality.Calibrated => Desktop ? "calibrated by a meter" : "calibrated model",
             _ => "estimate",
         },
     };

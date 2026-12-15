@@ -46,10 +46,36 @@ internal sealed record HouseholdOutcome(bool Ok, string Message, string? Code = 
 /// say.</summary>
 internal sealed record BrowseOutcome(IReadOnlyList<FoundPc>? Pcs, string? Error);
 
+/// <summary>What looking for smart plugs found (Plan AG): the plugs, and why there are none when there are none.</summary>
+internal sealed record FoundPlugsOutcome(IReadOnlyList<FoundPlug> Plugs, string? Message)
+{
+    public static FoundPlugsOutcome NotConnected { get; } = new([], "The service isn't running, so no plug can be looked for.");
+
+    public static FoundPlugsOutcome NoAnswer { get; } = new([], "The service didn't answer in time. Try again.");
+}
+
+/// <summary>What reading a smart plug once found (Plan AG): the same shape as <see cref="PlugReply"/> without its pipe id,
+/// plus what "not connected" and "no answer" say.</summary>
+internal sealed record PlugOutcome(
+    bool Ok, string Message, double? Watts = null, string? Name = null, IReadOnlyList<PlugSensor>? Sensors = null, double? EnergyWh = null)
+{
+    public static PlugOutcome NotConnected { get; } = new(false, "The service isn't running, so the plug can't be read.");
+
+    public static PlugOutcome NoAnswer { get; } = new(false, "The service didn't answer in time.");
+}
+
 /// <summary>What the App needs from the service (spec §8). Events are raised on a background thread; a handler must not
 /// throw and must hand its work to the UI thread itself.</summary>
 internal interface IServiceLink : IAsyncDisposable
 {
+    /// <summary>Plan AG: look for smart plugs on this network, or at <paramref name="address"/>. Sent only to a service whose
+    /// status lists the "plug" source; an older one doesn't know the request.</summary>
+    Task<FoundPlugsOutcome> FindPlugsAsync(string? address, CancellationToken cancel = default) => Task.FromResult(FoundPlugsOutcome.NotConnected);
+
+    /// <summary>Plan AG: read a smart plug once with these settings, or list Home Assistant's sensors when none is chosen.
+    /// Sent only to a service whose status lists the "plug" source.</summary>
+    Task<PlugOutcome> ReadPlugAsync(PlugSettings plug, CancellationToken cancel = default) => Task.FromResult(PlugOutcome.NotConnected);
+
     /// <summary>A reading the service pushed, once a sample interval while connected.</summary>
     event Action<ReadingFrame>? FrameReceived;
 
@@ -318,6 +344,30 @@ internal sealed class PipeServiceLink(string pipeName, IIdleSource idle, TimePro
     public Task<HouseholdOutcome> AddPcAsync(string instanceId, CancellationToken cancel = default)
         => HouseholdAsync(new AddPcRequest(NextId(), instanceId), cancel);
 
+    public async Task<FoundPlugsOutcome> FindPlugsAsync(string? address, CancellationToken cancel = default)
+    {
+        if (_channel is null) return FoundPlugsOutcome.NotConnected;
+        if (_refusal is { } refusal) return new FoundPlugsOutcome([], refusal);
+        return await SendAsync(new FindPlugsRequest(NextId(), address), cancel).ConfigureAwait(false) switch
+        {
+            FoundPlugsReply reply => new FoundPlugsOutcome(reply.Plugs ?? [], reply.Message),
+            ErrorReply error => new FoundPlugsOutcome([], error.Message),
+            _ => FoundPlugsOutcome.NoAnswer,
+        };
+    }
+
+    public async Task<PlugOutcome> ReadPlugAsync(PlugSettings plug, CancellationToken cancel = default)
+    {
+        if (_channel is null) return PlugOutcome.NotConnected;
+        if (_refusal is { } refusal) return new PlugOutcome(false, refusal);
+        return await SendAsync(new ReadPlugRequest(NextId(), plug), cancel).ConfigureAwait(false) switch
+        {
+            PlugReply reply => new PlugOutcome(reply.Ok, reply.Message, reply.Watts, reply.Name, reply.Sensors, reply.EnergyWh),
+            ErrorReply error => new PlugOutcome(false, error.Message),
+            _ => PlugOutcome.NoAnswer,
+        };
+    }
+
     public Task<HouseholdOutcome> StartCodePairingAsync(CancellationToken cancel = default)
         => HouseholdAsync(new StartCodePairingRequest(NextId()), cancel);
 
@@ -499,6 +549,12 @@ internal sealed class PipeServiceLink(string pipeName, IIdleSource idle, TimePro
                     Answer(reply.Id, reply);
                     break;
                 case HouseholdReply reply:
+                    Answer(reply.Id, reply);
+                    break;
+                case FoundPlugsReply reply:
+                    Answer(reply.Id, reply);
+                    break;
+                case PlugReply reply:
                     Answer(reply.Id, reply);
                     break;
                 case HouseholdNotice notice:

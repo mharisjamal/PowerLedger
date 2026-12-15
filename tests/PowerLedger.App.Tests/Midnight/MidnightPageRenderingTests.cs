@@ -396,6 +396,61 @@ public class MidnightPageRenderingTests
         Sizes(30_000, "settings");
     }
 
+    /// <summary>Plan AG: the smart plug's card, for a service that reads plugs, with a Shelly in use and its reading as it comes,
+    /// then Home Assistant's panel with its sensors listed: in Midnight's card, its pills, outline buttons and wells, in both
+    /// themes, to <c>midnight-settings-plug-*.png</c>, nothing cut off.</summary>
+    [Fact]
+    public void Settings_draws_the_smart_plug_card_with_a_plug_in_use_and_home_assistant_s_sensors()
+    {
+        Directory.CreateDirectory(Folder);
+        OnUi(() =>
+        {
+            foreach (var theme in new[] { Theme.Dark, Theme.Light })
+            {
+                using var styles = Midnight(theme);
+                var link = new FakeLink
+                {
+                    Status = Statuses.ReadingPlugs(Statuses.WithMonitors(Statuses.Dell, Statuses.Portable) with { PowerDevices = [Statuses.Ups, Statuses.PowerSupply] }),
+                    Settings = ServiceSettings.Default with { Plug = new PlugSettings { Kind = PlugKind.Shelly, Address = "192.168.1.40", Name = "PC plug" } },
+                    FoundPlugsAnswer = new FoundPlugsOutcome(Statuses.Plugs, null),
+                };
+                link.Connect(true);
+                var model = new SettingsViewModel(link, new FakeMachineHistory(),
+                    new FakeUiSettings { Current = UiPreferences.Default with { Look = Look.Midnight, LookIntroduced = true } }, UiThreads.Inline,
+                    new FakeTimeProvider(Now), TimeZoneInfo.Utc, English, "USD");
+                model.Show();
+                var view = new Midnight.SettingsView { DataContext = model };
+                using var page = Page(view, 1010);
+                model.Service.Plug.FindAsync(null).Wait();
+                page.Host.UpdateLayout();
+
+                var title = Find<TextBlock>(view, t => t.Text == "Smart plug").ShouldNotBeNull(theme.ToString());
+                title.IsVisible.ShouldBeTrue(theme.ToString());
+                Ancestor<Border>(title, b => b.Style == view.FindResource("M.Card")).ShouldNotBeNull($"the plug in a card on {theme}");
+                Find<TextBlock>(view, t => t.Text == "PC plug at 192.168.1.40").ShouldNotBeNull(theme.ToString()).IsVisible.ShouldBeTrue();
+                Find<TextBlock>(view, t => t.Text == "63 W at the wall").ShouldNotBeNull(theme.ToString()).IsVisible.ShouldBeTrue();
+                Find<TextBlock>(view, t => t.Text == "in use" && t.IsVisible).ShouldNotBeNull("the plug in use is marked so in the list");
+                AllOf<RadioButton>(view).Where(p => p.Content is "A plug on this network" or "Home Assistant" or "This PC only" or "This PC and its monitors")
+                    .ShouldAllBe(p => p.Style!.BasedOn == view.FindResource("M.Pill") || p.Style == view.FindResource("M.Pill"));
+                AllOf<Button>(view).Where(b => b.Content is "Find plugs" or "Find it" or "Stop using it")
+                    .ShouldAllBe(b => b.Style == view.FindResource("M.Button.Outline"));
+                page.Render($"midnight-settings-plug-{theme}.png");
+
+                link.PlugReadAnswer = _ => new PlugOutcome(true, "", Sensors: Statuses.Sensors);
+                model.Service.Plug.Panel = PlugPanel.HomeAssistant;
+                model.Service.Plug.HomeAssistantAddress = "http://homeassistant.local:8123";
+                model.Service.Plug.ConnectAsync().Wait();
+                page.Host.UpdateLayout();
+                Find<TextBlock>(view, t => t.Text == "PC plug Power · 63.2 W").ShouldNotBeNull(theme.ToString()).IsVisible.ShouldBeTrue();
+                Find<TextBlock>(view, t => t.Text == "PC plug Energy · 12.3 kWh").ShouldNotBeNull(theme.ToString()).IsVisible.ShouldBeTrue();
+                AllOf<PasswordBox>(view).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Home Assistant access token")
+                    .Style.ShouldBe(view.FindResource("Secret"));
+                page.Render($"midnight-settings-plug-home-assistant-{theme}.png");
+            }
+        });
+        Sizes(30_000, "settings-plug", "settings-plug-home-assistant");
+    }
+
     /// <summary>
     /// A page's buttons wear the corners and the hover wash their style names. The template reads them from the Wash
     /// attached properties, which a Binding path can't find on an internal class (it fails with a PathError, leaving square

@@ -67,8 +67,8 @@ public class ReportDataTests
         // The Report screen and the PDF both show it. A monitor's watts come from its own figure whatever the quality, but
         // aren't always added: one running off the laptop is already in the battery's report.
         ReportData.QualityLegend.ShouldBe(
-            "Measured: Windows' battery report. Calibrated: a model with a baseline learned on battery, ±10%. Estimated: the model alone, ±20%. "
-            + "UPS, power supply, power meter, management controller and platform meter readings count as measured, except a UPS that gives its power only in VA, without its real watts. "
+            "Measured: Windows' battery report. Calibrated: a model with a baseline learned on battery, or for a desktop from a smart plug, UPS or meter, ±10%. Estimated: the model alone, ±20%. "
+            + "Smart plug, UPS, power supply, power meter, management controller and platform meter readings count as measured, except a UPS that gives its power only in VA, without its real watts. "
             + "External monitors' watts come from their own figures in every mode.");
     }
 

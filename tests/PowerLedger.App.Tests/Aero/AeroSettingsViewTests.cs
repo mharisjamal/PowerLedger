@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using Microsoft.Extensions.Time.Testing;
 using PowerLedger.App.Aero;
+using PowerLedger.Contracts;
 using Shouldly;
 
 namespace PowerLedger.App.Tests;
@@ -229,7 +231,8 @@ public class AeroSettingsViewTests
                 Directory.CreateDirectory(UiHarness.Folder);
                 UiHarness.Render(WholePage(window, view, 1440), 1440, WholeHeight(view), $"aero-settings-nut-{themeName.ToLowerInvariant()}.png");
 
-                var secret = MidnightHost.AllOf<PasswordBox>(view).Single();
+                // The smart plug's section has password boxes of its own (Plan AG), hidden while the service reads no plug.
+                var secret = MidnightHost.AllOf<PasswordBox>(view).Single(box => box.IsVisible);
                 System.Windows.Automation.AutomationProperties.GetName(secret).ShouldBe("UPS server password");
                 secret.Style.ShouldBe(view.FindResource("A.Secret"));
                 secret.ActualHeight.ShouldBe(Box("UPS server username").ActualHeight, 0.5, "the password sits in a well of the field's height");
@@ -243,6 +246,67 @@ public class AeroSettingsViewTests
                 window.UpdateLayout();
                 MidnightHost.AllOf<TextBlock>(view).ShouldContain(t => t.Text == "saved" && t.IsVisible);
 
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    /// <summary>Plan AG: the smart plug's pane, as Classic and Midnight ask for it, in Aero's glass and wells: the plug in use
+    /// with its reading, the plugs found with a Use button each, then Home Assistant's panel with its address, its token and
+    /// its sensors. Drawn in both themes to <c>aero-settings-plug-*.png</c>.</summary>
+    [Theory]
+    [InlineData("Dark")]
+    [InlineData("Light")]
+    public void The_smart_plug_pane_is_drawn_in_aero_s_glass_and_wells(string themeName)
+        => UiHarness.OnUi(() =>
+        {
+            var link = new FakeLink
+            {
+                Status = Statuses.ReadingPlugs(Statuses.WithMonitors(Statuses.Dell, Statuses.Portable) with { PowerDevices = [Statuses.Ups, Statuses.PowerSupply] }),
+                Settings = ServiceSettings.Default with { Plug = new PlugSettings { Kind = PlugKind.Kasa, Address = "192.168.1.50", Name = "PC" } },
+                FoundPlugsAnswer = new FoundPlugsOutcome(Statuses.Plugs, null),
+            };
+            link.Connect(true);
+            var settings = new SettingsViewModel(link, new FakeMachineHistory(),
+                new FakeUiSettings { Current = UiPreferences.Default with { LookIntroduced = true, Glass = GlassSettings.Default, Overlay = OverlaySettings.Default } },
+                UiThreads.Inline, new FakeTimeProvider(new DateTimeOffset(2026, 9, 8, 14, 32, 7, TimeSpan.Zero)), TimeZoneInfo.Utc,
+                System.Globalization.CultureInfo.GetCultureInfo("en-US"), "USD");
+            var (window, view) = Page(settings, Enum.Parse<Theme>(themeName), 1440);
+            try
+            {
+                settings.Service.Plug.FindAsync(null).Wait();
+                window.UpdateLayout();
+
+                var title = MidnightHost.AllOf<TextBlock>(view).Single(t => t.Text == "Smart plug" && t.Style == view.FindResource("Title"));
+                title.IsVisible.ShouldBeTrue();
+                var texts = MidnightHost.AllOf<TextBlock>(view).Where(t => t.IsVisible).Select(t => t.Text).ToList();
+                texts.ShouldContain("PC at 192.168.1.50");
+                texts.ShouldContain("63 W at the wall");
+                texts.ShouldContain("PC plug · Shelly Plus Plug S · 192.168.1.40 · 63 W");
+                texts.ShouldContain(t => t.StartsWith("PowerLedger reads the plug on your own network, asks it only for its readings and never switches it.", StringComparison.Ordinal));
+                MidnightHost.AllOf<Button>(view).Where(b => b.IsVisible && b.Content is "Find plugs" or "Find it" or "Use" or "Stop using it")
+                    .ShouldAllBe(b => b.Style == view.FindResource("A.OutlineBtn"));
+                var address = MidnightHost.AllOf<TextBox>(view).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Plug's name or address");
+                address.Style.ShouldBe(view.FindResource("Field"));
+                var password = MidnightHost.AllOf<PasswordBox>(view).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Smart plug password");
+                password.Style.ShouldBe(view.FindResource("A.Secret"));
+                password.ActualHeight.ShouldBe(address.ActualHeight, 0.5, "the password sits in a well of the field's height");
+                Directory.CreateDirectory(UiHarness.Folder);
+                UiHarness.Render(WholePage(window, view, 1440), 1440, WholeHeight(view), $"aero-settings-plug-{themeName.ToLowerInvariant()}.png");
+
+                link.PlugReadAnswer = _ => new PlugOutcome(true, "", Sensors: Statuses.Sensors);
+                settings.Service.Plug.Panel = PlugPanel.HomeAssistant;
+                settings.Service.Plug.HomeAssistantAddress = "http://homeassistant.local:8123";
+                settings.Service.Plug.ConnectAsync().Wait();
+                window.UpdateLayout();
+                texts = [.. MidnightHost.AllOf<TextBlock>(view).Where(t => t.IsVisible).Select(t => t.Text)];
+                texts.ShouldContain("PC plug Power · 63.2 W");
+                texts.ShouldContain("Fridge Power · 81 W");
+                texts.ShouldContain("PC plug Energy · 12.3 kWh");
+                texts.ShouldNotContain("PC plug · Shelly Plus Plug S · 192.168.1.40 · 63 W");
+                UiHarness.Render(WholePage(window, view, 1440), 1440, WholeHeight(view), $"aero-settings-plug-home-assistant-{themeName.ToLowerInvariant()}.png");
             }
             finally
             {

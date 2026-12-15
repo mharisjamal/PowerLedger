@@ -45,6 +45,8 @@ public sealed class MachineSensors : IDisposable
     /// ones, and the platform rail's verdict against the battery whenever it changes.</param>
     /// <param name="engineWork">Whether each process's time on the graphics engines is wanted (the service's Apps page),
     /// which reads the GPU Engine counters where the load counters do not (<see cref="EngineCountersSource"/>).</param>
+    /// <param name="plug">The owner's smart plug (Plan AG), asked afresh every tick; null while none is set up. Leave out where
+    /// there are no settings, which reads none.</param>
     public static MachineSensors Create(
         Func<bool> displayOn, Func<bool> sessionLocked,
         Func<double?>? userIdleSeconds = null, ValidatorOptions? validatorOptions = null,
@@ -52,7 +54,8 @@ public sealed class MachineSensors : IDisposable
         Func<bool>? readPowerSupply = null,
         Func<NutTarget?>? nut = null,
         Action<string>? note = null,
-        bool engineWork = false)
+        bool engineWork = false,
+        Func<Plugs.PlugTarget?>? plug = null)
     {
         var display = new DisplaySource(displayOn, monitorsDetected);
         var railCheck = PlatformRailCheck.Machine;
@@ -63,6 +66,7 @@ public sealed class MachineSensors : IDisposable
             new BatterySource(),
             new UpsSource(),
             new NutSource(nut ?? (static () => null)),     // after the USB UPS, which it never overrides
+            new Plugs.PlugSource(plug ?? (static () => null)),
             new PsuSource(readPowerSupply),
             new PowerMeterSource(),
             new IpmiSource(),                                // after the power meter, which it never overrides

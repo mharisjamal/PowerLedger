@@ -154,6 +154,10 @@ internal sealed class WizardViewModel : ObservableObject, IDisposable
         {
             return "This machine's management controller reports what it draws, so its readings are measured.";
         }
+        if (chassis != ChassisKind.Laptop && status.Last is { Total: TotalSource.Plug })
+        {
+            return "This machine is plugged into a smart plug PowerLedger reads, so its readings are measured.";
+        }
         if (chassis != ChassisKind.Laptop && status.Last is { Total: TotalSource.Ups or TotalSource.PowerSupply or TotalSource.PowerSupplyWall } last)
         {
             var kind = last.Total == TotalSource.Ups ? PowerDeviceKind.Ups : PowerDeviceKind.PowerSupply;

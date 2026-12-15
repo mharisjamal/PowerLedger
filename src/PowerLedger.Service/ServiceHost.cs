@@ -95,6 +95,8 @@ internal static class ServiceHost
             provider.GetRequiredService<HouseholdEnvironment>(), provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<HouseholdWorker>>()));
         services.AddSingleton<IHouseholdRequests>(provider => provider.GetRequiredService<HouseholdWorker>());
+        services.AddSingleton<IPlugRequests>(provider => PlugDesk.ForService(
+            provider.GetRequiredService<StatusBoard>(), new PlugSecret(new SettingsRepository(provider.GetRequiredService<SqliteDatabase>()))));
         services.AddSingleton<PipeHandler>();
         services.AddHostedService<PowerNotifications>();
         services.AddHostedService<DeviceNotifications>();
@@ -156,6 +158,7 @@ internal static class ServiceHost
         var monitors = provider.GetRequiredService<MonitorBoard>();
         var board = provider.GetRequiredService<StatusBoard>();
         var nutSecret = new NutSecret(new SettingsRepository(provider.GetRequiredService<SqliteDatabase>()));
+        var plugSecret = new PlugSecret(new SettingsRepository(provider.GetRequiredService<SqliteDatabase>()));
         FollowWatchers(signals, provider.GetRequiredService<LoopCommands>());
         // In session 0 input is invisible, so idle time comes from the App; a console run reads its own session.
         Func<double?>? idle = asService ? signals.UserIdleSeconds : null;
@@ -166,7 +169,8 @@ internal static class ServiceHost
                 readPowerSupply: PowerSupplySwitch(board, retired),
                 note: message => provider.GetRequiredService<ILogger<MachineSensorSet>>().LogInformation("{Note}", message),
                 nut: new NutSwitch(board, nutSecret.Password, retired).Current,
-                engineWork: true)),
+                engineWork: true,
+                plug: new PlugSwitch(board, plugSecret.Secret, retired).Current)),
             Inventory: HardwareInventory.Detect,
             SystemUptime: () => TimeSpan.FromMilliseconds(Environment.TickCount64),
             SystemShuttingDown: () => shutdown.SystemShuttingDown,

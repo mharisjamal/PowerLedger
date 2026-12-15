@@ -86,6 +86,7 @@ internal sealed class SamplingLoop : BackgroundService
     private readonly InventoryRepository _inventory;
     private readonly SettingsStore _settingsStore;
     private readonly NutSecret _nutSecret;
+    private readonly PlugSecret _plugSecret;
     private readonly SessionTracker _sessions;
     private readonly CalibrationKeeper _calibration;
     private readonly SleepKeeper _sleep;
@@ -136,6 +137,7 @@ internal sealed class SamplingLoop : BackgroundService
         _inventory = new InventoryRepository(database);
         _settingsStore = new SettingsStore(new SettingsRepository(database));
         _nutSecret = new NutSecret(new SettingsRepository(database));
+        _plugSecret = new PlugSecret(new SettingsRepository(database));
         _sessions = new SessionTracker(new SessionRepository(database));
         _calibration = new CalibrationKeeper(new CalibrationRepository(database), _options.Calibration, _options.CalibrationSaveEvery);
         _sleep = new SleepKeeper(new SettingsRepository(database), environment.Battery, log, environment.SignedIn, environment.Hibernated);
@@ -378,7 +380,7 @@ internal sealed class SamplingLoop : BackgroundService
     {
         _settings = settings;
         _monitors.Choose(settings.Profile);
-        _model = ModelFactory.Build(settings, _facts!, _calibration.Learner, _monitors);
+        _model = ModelFactory.Build(settings, _facts!, _calibration.Learner, _monitors, _calibration.Wall);
         _board.Publish(settings);
     }
 
@@ -391,7 +393,7 @@ internal sealed class SamplingLoop : BackgroundService
             var spansSleep = _tickClock.SpansSleep;
             var result = _worker.Read(now, _tickClock.Measure(now, _interval.TotalSeconds));
             _tickClock.Commit(now);
-            var reading = _model!.Evaluate(result.Sample, out var monitorWatts);
+            var reading = _model!.Evaluate(result.Sample, out var monitorWatts, out var modelledW);
             reading = reading with { Measured = Frames.Measured(result.Sample, reading.TotalSource) };   // stored for data sharing
             // The tick that reaches back across a sleep carries what the machine drew asleep, booked over the sleep (A10).
             if (spansSleep) reading = reading with { AsleepW = _sleep.Watts(_settings.Profile.Chassis == ChassisKind.Laptop, reading.OnBattery) };
@@ -401,6 +403,9 @@ internal sealed class SamplingLoop : BackgroundService
             // tick after a sleep is not learned from: the meters' figures are averages over the sleep, the battery's is now.
             // Nor is a tick with the lid shut, whose panel draws nothing.
             if (!spansSleep && !result.Sample.PanelInactive) _calibration.Learner.Observe(result.Sample, parts.Cpu, parts.Gpu, parts.Display + monitorWatts.FromPc);
+            // A desktop learns its draw at the wall from a smart plug, a UPS or a meter while one gives the total (Plan AG), so
+            // its readings stay calibrated once it has gone; not across a sleep either, for the same reason.
+            if (!spansSleep) _calibration.ObserveWall(_settings.Profile.Chassis, reading, result.Sample, modelledW, monitorWatts.OwnPlug);
             _buffer.Add(reading);
             ObserveApps(reading, result.Sample);
             // What the time awake since a wake drew from the battery, until the battery is read again to learn the sleep.
@@ -624,6 +629,7 @@ internal sealed class SamplingLoop : BackgroundService
     {
         if (settings.Validate() is { } problem) throw new ArgumentException(problem, nameof(settings));
         settings = _nutSecret.Take(settings);                // the UPS server's password is kept apart, never stored or sent
+        settings = _plugSecret.Take(settings, _settings.Plug);   // and the smart plug's token or password likewise (Plan AG)
         _settingsStore.Save(settings);
         Use(settings);
     }

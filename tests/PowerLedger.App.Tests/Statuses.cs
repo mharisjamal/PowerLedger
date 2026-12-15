@@ -56,6 +56,26 @@ internal static class Statuses
     public static ServiceStatus WithPowerDevices(params PowerDeviceStatus[] devices)
         => WithMonitors() with { PowerDevices = devices.Length > 0 ? devices : [Ups, PowerSupply] };
 
+    /// <summary>The same status from a service that reads smart plugs (Plan AG): its plug source listed, saying
+    /// <paramref name="said"/>.</summary>
+    public static ServiceStatus ReadingPlugs(ServiceStatus status, string? said = "no smart plug is set up")
+        => status with { Sources = [.. status.Sources, new SourceStatus("plug", true, said, 0, null)] };
+
+    /// <summary>A Shelly and a Kasa plug without a meter, as finding plugs lists them.</summary>
+    public static IReadOnlyList<FoundPlug> Plugs { get; } =
+    [
+        new FoundPlug(PlugKind.Shelly, "192.168.1.40", "PC plug", "Shelly Plus Plug S", 63.2),
+        new FoundPlug(PlugKind.Kasa, "192.168.1.50", "Lamp", "Kasa HS100(UK)", null, Measures: false),
+    ];
+
+    /// <summary>Home Assistant's power and energy sensors, as connecting lists them.</summary>
+    public static IReadOnlyList<PlugSensor> Sensors { get; } =
+    [
+        new PlugSensor("sensor.pc_plug_power", "PC plug Power", "W", false, "63.2"),
+        new PlugSensor("sensor.fridge_power", "Fridge Power", "W", false, "81"),
+        new PlugSensor("sensor.pc_plug_energy", "PC plug Energy", "kWh", true, "12.3"),
+    ];
+
     /// <summary>A service that has answered with a sharing status (data-sharing design §5).</summary>
     public static ServiceStatus WithSharing(
         Consent consent, string? installId = null, DateTimeOffset? lastSentAt = null, long? lastSentBytes = null,

@@ -97,16 +97,16 @@ describe("checkMinutes", () => {
     expect(checkMinutes(m)).not.toBeNull();
   });
 
-  // 0.10.5 adds PlatformMeter (5), PowerMeter (6) and Bmc (7); older clients send 0 to 4, which still pass.
-  it("allows every totalSource from 0 to 7", () => {
-    const m = baseMinutes(8);
-    m.totalSource = [0, 1, 2, 3, 4, 5, 6, 7];
+  // 0.10.5 adds PlatformMeter (5), PowerMeter (6) and Bmc (7), 0.13.0 Plug (8); older clients send less, which still passes.
+  it("allows every totalSource from 0 to 8", () => {
+    const m = baseMinutes(9);
+    m.totalSource = [0, 1, 2, 3, 4, 5, 6, 7, 8];
     expect(checkMinutes(m)).toBeNull();
   });
 
-  it("fails totalSource 8", () => {
+  it("fails totalSource 9", () => {
     const m = baseMinutes(1);
-    (m.totalSource as number[])[0] = 8;
+    (m.totalSource as number[])[0] = 9;
     expect(checkMinutes(m)).not.toBeNull();
   });
 });

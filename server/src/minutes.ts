@@ -31,8 +31,9 @@ const SPECS: readonly ColumnSpec[] = [
   { key: "calibratedS", min: 0, max: 120 },
   { key: "estimatedS", min: 0, max: 120 },
   { key: "samples", min: 0, max: 100000, integer: true },
-  // 5 PlatformMeter, 6 PowerMeter and 7 Bmc since 0.10.5; older clients send only 0 to 4, which stay valid.
-  { key: "totalSource", min: 0, max: 7, integer: true },
+  // 5 PlatformMeter, 6 PowerMeter and 7 Bmc since 0.10.5, 8 Plug (a smart plug) since 0.13.0; older clients send less,
+  // which stays valid.
+  { key: "totalSource", min: 0, max: 8, integer: true },
   { key: "gpuScope", min: 0, max: 2, integer: true },
   { key: "measuredMask", min: 0, max: 7, integer: true },
 ];

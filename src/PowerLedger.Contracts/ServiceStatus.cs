@@ -55,7 +55,19 @@ public sealed record SourceStatus(string Name, bool Supported, string? Unavailab
 /// <param name="Buckets">All brightness buckets, display-off included.</param>
 /// <param name="RestPerCpuWatt">What the rest of the laptop adds for each watt its CPU package draws, as learned on
 /// battery; null until the CPU has been seen at more than one level there, and from a service before 0.11.</param>
+/// <param name="Wall">How far a desktop has learned its draw at the wall from a measured total (Plan AG); null until
+/// anything was measured, and from a service before 0.13.</param>
 public sealed record CalibrationStatus(
     [property: JsonPropertyName("batterySamples")] int BatterySeconds,
     [property: JsonPropertyName("samplesNeeded")] int SecondsNeeded,
-    int TrustedBuckets, int Buckets, double? RestPerCpuWatt = null);
+    int TrustedBuckets, int Buckets, double? RestPerCpuWatt = null, WallCalibrationStatus? Wall = null);
+
+/// <summary>How far a desktop has learned its draw at the wall from a smart plug, a UPS or a power meter (Plan AG), which
+/// keeps its readings calibrated once the meter has gone.</summary>
+/// <param name="Seconds">Seconds learned from a measured total so far, whatever the tick rate.</param>
+/// <param name="SecondsNeeded">Seconds needed before anything learned is trusted.</param>
+/// <param name="TrustedBuckets">Buckets (display on, off, and a built-in panel's brightnesses) with a trusted draw.</param>
+/// <param name="Buckets">All buckets.</param>
+/// <param name="PerModelWatt">Watts at the wall for each watt the uncalibrated model counts, as learned; null until the load
+/// has been seen at more than one level.</param>
+public sealed record WallCalibrationStatus(int Seconds, int SecondsNeeded, int TrustedBuckets, int Buckets, double? PerModelWatt = null);

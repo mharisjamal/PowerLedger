@@ -1,3 +1,4 @@
+using PowerLedger.Contracts;
 using PowerLedger.Core;
 using PowerLedger.Storage;
 using Shouldly;
@@ -87,6 +88,67 @@ public class CalibrationKeeperTests
             keeper.Learner.Observe(Samples.At(Now.AddSeconds(i), batteryW: 3 + 1 + 1.6 * cpu), cpuW: cpu, gpuW: 0, displayW: 3);
         }
         keeper.Status().RestPerCpuWatt.ShouldNotBeNull().ShouldBe(0.6, 0.1);
+    }
+
+    [Fact]
+    public void A_desktop_learns_its_draw_at_the_wall_from_a_measured_total_only()
+    {
+        using var t = new TestDatabase();
+        var keeper = new CalibrationKeeper(new CalibrationRepository(t.Db), Quick, TimeSpan.FromMinutes(10));
+        keeper.Use("abc", Now);
+
+        Wall(keeper, ChassisKind.Desktop, TotalSource.Plug, Quality.Measured, second: 0);
+        Wall(keeper, ChassisKind.Desktop, TotalSource.Ups, Quality.Measured, second: 1);
+        Wall(keeper, ChassisKind.Desktop, TotalSource.PowerMeter, Quality.Measured, second: 2);
+        Wall(keeper, ChassisKind.Desktop, TotalSource.Ups, Quality.Estimated, second: 3);       // a UPS's load of its VA: no
+        Wall(keeper, ChassisKind.Desktop, TotalSource.Model, Quality.Estimated, second: 4);     // the model itself: no
+        Wall(keeper, ChassisKind.Laptop, TotalSource.Plug, Quality.Measured, second: 5);       // a laptop learns on battery: no
+
+        keeper.Wall.TotalSeconds.ShouldBe(3);
+        keeper.Learner.TotalSeconds.ShouldBe(0);
+    }
+
+    [Fact]
+    public void The_wall_learner_is_kept_apart_from_the_battery_one_and_reset_with_it()
+    {
+        using var t = new TestDatabase();
+        var repository = new CalibrationRepository(t.Db);
+        var keeper = new CalibrationKeeper(repository, Quick, TimeSpan.FromMinutes(10));
+        keeper.Use("abc", Now);
+        for (var second = 0; second < 4; second++) Wall(keeper, ChassisKind.Desktop, TotalSource.Plug, Quality.Measured, second);
+        keeper.Save(Now);
+
+        repository.Load("abc").Buckets.ShouldBeEmpty();
+        repository.Load("abc" + CalibrationKeeper.WallSuffix).Buckets.ShouldNotBeEmpty();
+        var again = new CalibrationKeeper(repository, Quick, TimeSpan.FromMinutes(10));
+        again.Use("abc", Now);
+        again.Wall.TotalSeconds.ShouldBe(4);
+
+        again.Reset(Now);
+        again.Wall.TotalSeconds.ShouldBe(0);
+        repository.Load("abc" + CalibrationKeeper.WallSuffix).Buckets.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Status_says_how_far_a_desktop_has_learned_at_the_wall_once_anything_was_measured()
+    {
+        using var t = new TestDatabase();
+        var keeper = new CalibrationKeeper(new CalibrationRepository(t.Db), Quick, TimeSpan.FromMinutes(10));
+        keeper.Use("abc", Now);
+        keeper.Status().Wall.ShouldBeNull();
+
+        for (var second = 0; second < 3; second++) Wall(keeper, ChassisKind.Desktop, TotalSource.Plug, Quality.Measured, second);
+
+        keeper.Status().Wall.ShouldBe(new WallCalibrationStatus(3, 2, 1, CalibrationBuckets.Count));
+    }
+
+    /// <summary>One tick of a reading whose total came from <paramref name="source"/>: 230 W at the wall, the model having
+    /// counted 200.</summary>
+    private static void Wall(CalibrationKeeper keeper, ChassisKind chassis, TotalSource source, Quality quality, int second)
+    {
+        var sample = Samples.At(Now.AddSeconds(second));
+        var reading = Readings.At(Now.AddSeconds(second), watts: 230) with { TotalSource = source, Quality = quality };
+        keeper.ObserveWall(chassis, reading, sample, modelledW: 200, ownPlugW: 0);
     }
 
     private static void Feed(CalibrationLearner learner, int ticks)

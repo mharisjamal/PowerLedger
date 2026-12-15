@@ -28,8 +28,9 @@ internal static class Frames
         | (s.DGpuW is { } gpu && double.IsFinite(gpu) ? MeasuredParts.Gpu : MeasuredParts.None)
         | (total != TotalSource.Model ? MeasuredParts.Total : MeasuredParts.None);
 
-    /// <summary>The UPS and the power supply the sample read, for the status screen: each that gave a name or watts, with the
-    /// watts and how they were found, or no watts and nothing said of them when it gave none that could be used.</summary>
+    /// <summary>The UPS, the power supply and the smart plug the sample read, for the status screen: each that gave a name or
+    /// watts, with the watts and how they were found, or no watts and nothing said of them when it gave none that could be
+    /// used.</summary>
     public static IReadOnlyList<PowerDeviceStatus> PowerDevices(Sample s)
     {
         var devices = new List<PowerDeviceStatus>(2);
@@ -55,6 +56,12 @@ internal static class Frames
                 ? (wall, "wall power, as the supply reports it")
                 : (s.PsuOutputW, "DC output, all rails");
             devices.Add(Device(PowerDeviceKind.PowerSupply, s.PsuName, watts, how));
+        }
+        if (!string.IsNullOrWhiteSpace(s.PlugName) || Watts(s.PlugW) is not null)
+        {
+            // A smart plug the PC is plugged into (Plan AG): what it measures at the wall, and whether that holds the monitors.
+            var how = s.PlugLoad == PlugLoad.ThisPcAndMonitors ? "at the wall, the monitors included" : "at the wall";
+            devices.Add(Device(PowerDeviceKind.Plug, s.PlugName, s.PlugW, how));
         }
         return devices;
     }

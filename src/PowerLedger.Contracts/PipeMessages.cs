@@ -50,6 +50,10 @@ namespace PowerLedger.Contracts;
 [JsonDerivedType(typeof(StatusReply), "status")]
 [JsonDerivedType(typeof(SettingsReply), "settings")]
 [JsonDerivedType(typeof(ReadingFrame), "reading")]
+[JsonDerivedType(typeof(FindPlugsRequest), "findPlugs")]
+[JsonDerivedType(typeof(FoundPlugsReply), "foundPlugs")]
+[JsonDerivedType(typeof(ReadPlugRequest), "readPlug")]
+[JsonDerivedType(typeof(PlugReply), "plug")]
 public abstract record PipeMessage;
 
 /// <summary>A message from the App that gets exactly one reply carrying the same id.</summary>

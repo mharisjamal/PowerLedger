@@ -83,6 +83,7 @@ public class NowViewModelTests
         "The processor's own meter of the whole machine, with the monitors' own figures · 1 s samples")]
     [InlineData(TotalSource.PowerMeter, Quality.Measured, 0, "Live · power meter reading · 14:32:07", "This PC's own power meter reading · 1 s samples")]
     [InlineData(TotalSource.Bmc, Quality.Measured, 0, "Live · management controller · 14:32:07", "This PC's management controller reading · 1 s samples")]
+    [InlineData(TotalSource.Plug, Quality.Measured, 0, "Live · smart plug · 14:32:07", "Smart plug reading at the wall · 1 s samples")]
     public void A_total_from_a_ups_or_a_power_supply_says_which_it_came_from(
         TotalSource total, Quality quality, double monitors, string eyebrow, string note)
     {
@@ -125,6 +126,10 @@ public class NowViewModelTests
         _link.Status = Statuses.Running(energyMeter: false) with { Last = Frames.At(Now) };   // the user said the UPS powers more
         _clock.Advance(NowViewModel.StatusEvery);
         model.IsSensorless.ShouldBeTrue();
+
+        _link.Status = Statuses.Running(energyMeter: false) with { Last = Frames.At(Now) with { Total = TotalSource.Plug } };   // Plan AG
+        _clock.Advance(NowViewModel.StatusEvery);
+        model.IsSensorless.ShouldBeFalse();
     }
 
     [Fact]
@@ -515,6 +520,23 @@ public class NowViewModelTests
         _link.Status = Statuses.Running() with { Last = Frames.At(Now, quality: Quality.Estimated) with { Total = TotalSource.Ups } };
         _clock.Advance(NowViewModel.StatusEvery);
         model.Status.Calibration.ShouldBe("Desktop · estimated");
+    }
+
+    /// <summary>Plan AG: a desktop that learned its draw at the wall from a meter reads calibrated, and says from what.</summary>
+    [Fact]
+    public void A_desktop_calibrated_from_a_meter_says_so_and_never_speaks_of_its_battery()
+    {
+        _link.Settings = ServiceSettings.Default with { Profile = MachineProfile.DefaultDesktop };
+        _link.Status = Statuses.Running() with { Last = Frames.At(Now, quality: Quality.Calibrated) };
+        var model = Model();
+        model.Start();
+        _link.Connect(true);
+
+        _link.Push(Frames.At(Now, quality: Quality.Calibrated));
+
+        model.Status.Calibration.ShouldBe("Desktop · calibrated");
+        model.Live.Eyebrow.ShouldBe("Live · calibrated by a meter · 14:32:07");
+        model.Live.QualityNote.ShouldBe("Model calibrated by a smart plug, UPS or meter · ±10%");
     }
 
     [Fact]

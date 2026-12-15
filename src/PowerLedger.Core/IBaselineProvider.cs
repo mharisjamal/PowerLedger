@@ -10,6 +10,22 @@ public readonly record struct RestOfSystem(double InterceptW, double PerCpuWatt)
     public double At(double cpuW) => Math.Max(0, InterceptW + PerCpuWatt * cpuW);
 }
 
+/// <summary>A desktop's learned draw at the wall (Plan AG): a level, plus a share of each watt the uncalibrated model
+/// counts at the wall, as learned from a smart plug, a UPS or a power meter.</summary>
+/// <param name="LevelW">The wall draw at a model counting nothing; may be below zero, as a fitted level can be.</param>
+/// <param name="PerModelWatt">Wall watts for each watt the model counts.</param>
+public readonly record struct WallFit(double LevelW, double PerModelWatt)
+{
+    /// <summary>The wall draw while the model counts <paramref name="modelledW"/>, never below zero.</summary>
+    public double At(double modelledW) => Math.Max(0, LevelW + (PerModelWatt * modelledW));
+}
+
+/// <summary>A desktop's learned draw at the wall for a calibration bucket, or null when nothing was learned yet.</summary>
+public interface IWallCalibration
+{
+    WallFit? GetWall(int bucket);
+}
+
 /// <summary>Learned "rest of system" watts for a calibration bucket, or null when nothing was learned yet.</summary>
 public interface IBaselineProvider
 {

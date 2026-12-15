@@ -13,11 +13,13 @@ namespace PowerLedger.Service;
 /// App's usage counts and crashes: those are acknowledged once queued, so the App never sends them twice. A sharing request
 /// the App is told got no answer in time is never carried out. The household's requests go to the household worker, which
 /// answers within <see cref="Households.HouseholdWorker.AppWait"/> and carries on with a pairing after its answer. The App's
-/// window state goes to the signals, and Update now to the update worker (Plan Q §3, §4).
+/// window state goes to the signals, and Update now to the update worker (Plan Q §3, §4). Finding and reading a smart plug go
+/// to the plug desk (Plan AG), which answers within the same limit.
 /// </summary>
 internal sealed partial class PipeHandler(
     LoopCommands commands, StatusBoard board, MonitorBoard monitors, ServiceSignals signals, TariffRepository tariffs, TimeProvider clock,
-    SharingCommands sharing, Households.IHouseholdRequests? households = null, Updates.IUpdateRequests? updates = null)
+    SharingCommands sharing, Households.IHouseholdRequests? households = null, Updates.IUpdateRequests? updates = null,
+    IPlugRequests? plugs = null)
 {
     /// <summary>How long a request waits for the loop before the client is told it did not answer.</summary>
     public static readonly TimeSpan LoopTimeout = TimeSpan.FromSeconds(10);
@@ -87,6 +89,11 @@ internal sealed partial class PipeHandler(
                 or LeaveHouseholdRequest or RenamePcRequest or SetDiscoverableRequest or SignInRequest or SignOutRequest or DeleteAccountRequest
                 or CancelPairingRequest or NewRecoveryCodeRequest or RemoveOldRowsRequest or AskAgainRequest or PairingWindowRequest:
                 return await HouseholdAsync((PipeRequest)message, session, cancel).ConfigureAwait(false);
+            case FindPlugsRequest request when plugs is not null:
+                if (request.Validate() is { } badAddress) return new FoundPlugsReply(request.Id, [], badAddress);
+                return await PlugAsync(request.Id, cancel, () => plugs.FindAsync(request, cancel)).ConfigureAwait(false);
+            case ReadPlugRequest request when plugs is not null:
+                return await PlugAsync(request.Id, cancel, () => plugs.ReadAsync(request, cancel)).ConfigureAwait(false);
             case PipeRequest request:
                 return new ErrorReply(request.Id, "The service does not handle that request.");
             default:
@@ -147,6 +154,19 @@ internal sealed partial class PipeHandler(
         catch (TimeoutException)
         {
             return new ErrorReply(request.Id, NoAnswer);
+        }
+    }
+
+    /// <summary>Hands a smart plug request to the desk and answers with what it found, or says it didn't answer in time.</summary>
+    private async Task<PipeMessage> PlugAsync(long id, CancellationToken cancel, Func<Task<PipeMessage>> ask)
+    {
+        try
+        {
+            return await ask().WaitAsync(LoopTimeout, clock, cancel).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            return new ErrorReply(id, NoAnswer);
         }
     }
 

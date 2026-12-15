@@ -74,8 +74,8 @@ internal sealed record ReportData(
     /// watts come from their own figures whatever the quality, but aren't always added to it: a monitor running off a laptop
     /// is already in the battery's report, and its figure only splits it off.</summary>
     public const string QualityLegend =
-        "Measured: Windows' battery report. Calibrated: a model with a baseline learned on battery, ±10%. Estimated: the model alone, ±20%. "
-        + "UPS, power supply, power meter, management controller and platform meter readings count as measured, except a UPS that gives its power only in VA, without its real watts. "
+        "Measured: Windows' battery report. Calibrated: a model with a baseline learned on battery, or for a desktop from a smart plug, UPS or meter, ±10%. Estimated: the model alone, ±20%. "
+        + "Smart plug, UPS, power supply, power meter, management controller and platform meter readings count as measured, except a UPS that gives its power only in VA, without its real watts. "
         + "External monitors' watts come from their own figures in every mode.";
 
     public static ReportData Empty { get; } = new(

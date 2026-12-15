@@ -17,10 +17,23 @@ namespace PowerLedger.Core;
 /// <item>Each bucket's level is shrunk toward a line through all the buckets' levels by brightness, so a bucket seen for
 /// two minutes leans on its neighbours; the display-off bucket leans on their mean.</item>
 /// </list>
+/// A desktop learns the same way from any measured total (Plan AG, research item 6), made with <see cref="ForWall"/>: what a
+/// smart plug, a UPS or a power meter reads at the wall against what the uncalibrated model counts there, so the level is
+/// the rest the defaults got wrong and the slope how far the supply's curve and the parts' figures are out (prior 1, within
+/// <see cref="WallLeastSlope"/> to <see cref="WallMostSlope"/>); it ages with time measured, and keeps what it learned once
+/// the meter goes. A learner takes its own kind of minute only: a battery learner no wall ones, a wall learner no battery ones.
 /// Thread-safe: the Service samples on one thread and exports or resets from the pipe thread.
 /// </summary>
-public sealed class CalibrationLearner : IBaselineProvider
+public sealed class CalibrationLearner : IBaselineProvider, IWallCalibration
 {
+    /// <summary>The least a desktop's wall draw may rise for each watt the model counts: a supply far better than its
+    /// profile's tier, with the parts' figures high as well.</summary>
+    public const double WallLeastSlope = 0.7;
+
+    /// <summary>The most a desktop's wall draw may rise for each watt the model counts: a supply far worse than its tier,
+    /// with the motherboard's regulators and the parts' figures low as well.</summary>
+    public const double WallMostSlope = 1.6;
+
     /// <summary>A bucket's seconds on battery saturate here; anything past the trust thresholds carries no information.</summary>
     public const int SecondsCap = int.MaxValue / CalibrationBuckets.Count;
 
@@ -59,14 +72,26 @@ public sealed class CalibrationLearner : IBaselineProvider
     private readonly CalibrationOptions _options;
     private readonly double _halfLifeSeconds;
     private readonly Stats[] _stats = new Stats[CalibrationBuckets.Count];
-    private readonly double[] _seconds = new double[CalibrationBuckets.Count];   // on battery, each tick's capped length
+    private readonly double[] _seconds = new double[CalibrationBuckets.Count];   // measured, each tick's capped length
+
+    /// <summary>A desktop's learner, from measured totals at the wall, rather than a laptop's from its battery.</summary>
+    private readonly bool _wall;
+
+    /// <summary>The slope the data start from and the bounds it stays within: for a laptop, draw per CPU watt; for a desktop,
+    /// wall watts per watt the model counts.</summary>
+    private readonly double _priorSlope, _leastSlope, _mostSlope;
 
     /// <summary>The minute being averaged: its bucket's index, or -1 for none, and its time-weighted sums.</summary>
     private int _window = -1;
     private double _windowSeconds, _windowCpu, _windowDraw;
     private DateTimeOffset _windowLast;
 
-    public CalibrationLearner(CalibrationOptions? options = null)
+    /// <summary>A laptop's learner, from its battery.</summary>
+    public CalibrationLearner(CalibrationOptions? options = null) : this(options, wall: false)
+    {
+    }
+
+    private CalibrationLearner(CalibrationOptions? options, bool wall)
     {
         _options = options ?? new CalibrationOptions();
         if (!(double.IsFinite(_options.HalfLifeHours) && _options.HalfLifeHours > 0))
@@ -76,10 +101,18 @@ public sealed class CalibrationLearner : IBaselineProvider
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.MinBucketSeconds);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_options.MinTotalSeconds);
         _halfLifeSeconds = _options.HalfLifeHours * 3600;
+        _wall = wall;
+        (_priorSlope, _leastSlope, _mostSlope) = wall
+            ? (1.0, WallLeastSlope, WallMostSlope)
+            : (1 + PowerModel.LaptopRestPerCpuWatt, LeastSlope, 1 + MostRestPerCpuWatt);
     }
 
-    /// <summary>Seconds on battery learned from so far across all buckets, whole (each bucket's saturating at
-    /// <see cref="SecondsCap"/>): each tick counts its own length, at most <see cref="LongestPauseSeconds"/>.</summary>
+    /// <summary>A desktop's learner (Plan AG), from any measured total at the wall: see <see cref="ObserveTotal"/>.</summary>
+    public static CalibrationLearner ForWall(CalibrationOptions? options = null) => new(options, wall: true);
+
+    /// <summary>Seconds learned from so far across all buckets, on battery or, for a desktop's learner, with a measured total,
+    /// whole (each bucket's saturating at <see cref="SecondsCap"/>): each tick counts its own length, at most
+    /// <see cref="LongestPauseSeconds"/>.</summary>
     public int TotalSeconds
     {
         get { lock (_gate) { return (int)_seconds.Sum(); } }
@@ -87,27 +120,64 @@ public sealed class CalibrationLearner : IBaselineProvider
 
     /// <summary>The rest's share of each CPU watt as learned, for the status; null until the CPU has been seen at more than
     /// one level on battery, while the share is still the prior's.</summary>
-    public double? LearnedRestPerCpuWatt
+    public double? LearnedRestPerCpuWatt => LearnedSlope - 1;
+
+    /// <summary>The slope as learned, for the status: a laptop's draw per CPU watt, or a desktop's wall watts per watt the
+    /// model counts; null until the load has been seen at more than one level, while the slope is still the prior's.</summary>
+    public double? LearnedSlope
     {
         get
         {
             lock (_gate)
             {
                 var stats = Snapshot();
-                return SpreadOf(stats) > 1e-9 ? SlopeOf(stats) - 1 : null;
+                return SpreadOf(stats) > 1e-9 ? SlopeOf(stats) : null;
             }
         }
     }
 
     /// <summary>Feed one tick. Ignored unless the sample has a usable discharge rate (see <see cref="Sample.HasDischargeRate"/>),
     /// is not suspect, and the parts are finite; such a tick also ends the minute being averaged. The caller must also skip
-    /// the 3 s after an AC transition.</summary>
+    /// the 3 s after an AC transition. A desktop's learner takes none.</summary>
     /// <param name="displayW">What the display draws from the battery: the built-in panel, and any monitor running off the
     /// laptop, which is no part of the rest of the laptop.</param>
     public void Observe(Sample s, double cpuW, double gpuW, double displayW)
     {
+        if (_wall) return;
         var usable = !s.Suspect && s.HasDischargeRate && s.BatteryRateW is { } measured
                      && double.IsFinite(measured - cpuW - gpuW - displayW);
+        Learn(s, usable, cpuW, usable ? s.BatteryRateW!.Value - gpuW - displayW : 0);
+    }
+
+    /// <summary>
+    /// Feed one tick of a desktop measured at the wall (Plan AG): <paramref name="measuredW"/>, what a smart plug, a UPS or a
+    /// power meter says the PC draws, its monitors with plugs of their own left out, against <paramref name="modelledW"/>, what
+    /// the uncalibrated model counts at the wall for the same parts. Ignored for a suspect tick or figures that are no reading,
+    /// which also end the minute being averaged; a laptop's learner takes none.
+    /// </summary>
+    public void ObserveTotal(Sample s, double modelledW, double measuredW)
+    {
+        if (!_wall) return;
+        var usable = !s.Suspect && double.IsFinite(modelledW) && modelledW > 0 && double.IsFinite(measuredW) && measuredW > 0;
+        Learn(s, usable, modelledW, measuredW);
+    }
+
+    /// <summary>A desktop's learned draw at the wall for the bucket: a level and a share of each watt the model counts; null
+    /// for unknown buckets, for a laptop's learner, and until the bucket and the machine have enough seconds measured.</summary>
+    public WallFit? GetWall(int bucket)
+    {
+        if (!_wall || !IsValid(bucket)) return null;
+        lock (_gate)
+        {
+            if (Fit(bucket) is not { } fit) return null;
+            return new WallFit(fit.Level, fit.Slope);
+        }
+    }
+
+    /// <summary>One tick into the minute being averaged: <paramref name="x"/> is the load the slope is on (a laptop's CPU watts,
+    /// a desktop's modelled wall watts) and <paramref name="y"/> what was measured of it.</summary>
+    private void Learn(Sample s, bool usable, double x, double y)
+    {
         lock (_gate)
         {
             if (!usable)
@@ -115,15 +185,14 @@ public sealed class CalibrationLearner : IBaselineProvider
                 CloseWindow();
                 return;
             }
-            var draw = s.BatteryRateW!.Value - gpuW - displayW;
             var i = Index(CalibrationBuckets.For(s.Brightness, s.DisplayOn));
             var pause = (s.Timestamp - _windowLast).TotalSeconds;
             if (_window != i || pause is < 0 or > LongestPauseSeconds) CloseWindow();
             var seconds = double.IsFinite(s.DeltaSeconds) && s.DeltaSeconds > 0 ? Math.Min(s.DeltaSeconds, LongestPauseSeconds) : 1;
             _window = i;
             _windowSeconds += seconds;
-            _windowCpu += seconds * cpuW;
-            _windowDraw += seconds * draw;
+            _windowCpu += seconds * x;
+            _windowDraw += seconds * y;
             _windowLast = s.Timestamp;
             _seconds[i] = Math.Min(_seconds[i] + seconds, SecondsCap);
             if (_windowSeconds >= WindowSeconds) CloseWindow();
@@ -134,20 +203,27 @@ public sealed class CalibrationLearner : IBaselineProvider
     /// machine have enough seconds on battery.</summary>
     public double? GetBaseline(int bucket) => GetRest(bucket)?.InterceptW;
 
-    /// <summary>The bucket's rest as a level and a share of each CPU watt; null for unknown buckets and until the bucket and
-    /// the machine have enough seconds on battery.</summary>
+    /// <summary>The bucket's rest as a level and a share of each CPU watt; null for unknown buckets, for a desktop's learner,
+    /// and until the bucket and the machine have enough seconds on battery.</summary>
     public RestOfSystem? GetRest(int bucket)
     {
-        if (!IsValid(bucket)) return null;
-        var i = Index(bucket);
+        if (_wall || !IsValid(bucket)) return null;
         lock (_gate)
         {
-            if (_seconds.Sum() < _options.MinTotalSeconds || _seconds[i] < _options.MinBucketSeconds) return null;
-            var stats = Snapshot();
-            if (stats[i].Minutes <= 0) return null;
-            var slope = SlopeOf(stats);
-            return new RestOfSystem(Level(stats, i, slope), slope - 1);
+            return Fit(bucket) is { } fit ? new RestOfSystem(fit.Level, fit.Slope - 1) : null;
         }
+    }
+
+    /// <summary>The bucket's level and the machine's slope, once the bucket and the machine have enough seconds measured;
+    /// null before. Called with the lock held.</summary>
+    private (double Level, double Slope)? Fit(int bucket)
+    {
+        var i = Index(bucket);
+        if (_seconds.Sum() < _options.MinTotalSeconds || _seconds[i] < _options.MinBucketSeconds) return null;
+        var stats = Snapshot();
+        if (stats[i].Minutes <= 0) return null;
+        var slope = SlopeOf(stats);
+        return (Level(stats, i, slope), slope);
     }
 
     /// <summary>Snapshot of every bucket with at least one sample, in bucket order, the minute being averaged included.</summary>
@@ -234,8 +310,8 @@ public sealed class CalibrationLearner : IBaselineProvider
         return spread;
     }
 
-    /// <summary>The draw's slope on the CPU, within the buckets and pooled, held toward the prior and within its bounds.</summary>
-    private static double SlopeOf(Stats[] stats)
+    /// <summary>The draw's slope on the load, within the buckets and pooled, held toward the prior and within its bounds.</summary>
+    private double SlopeOf(Stats[] stats)
     {
         var spread = 0.0;
         var together = 0.0;
@@ -244,9 +320,8 @@ public sealed class CalibrationLearner : IBaselineProvider
             spread += s.CpuSpread;
             together += s.CpuDrawSpread;
         }
-        var prior = 1 + PowerModel.LaptopRestPerCpuWatt;
-        var slope = (together + SlopePriorWeight * prior) / (spread + SlopePriorWeight);
-        return Math.Clamp(slope, LeastSlope, 1 + MostRestPerCpuWatt);
+        var slope = (together + SlopePriorWeight * _priorSlope) / (spread + SlopePriorWeight);
+        return Math.Clamp(slope, _leastSlope, _mostSlope);
     }
 
     /// <summary>The level of bucket <paramref name="i"/> at <paramref name="slope"/>, shrunk toward the brightness line
