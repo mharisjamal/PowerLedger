@@ -98,6 +98,12 @@ internal sealed class WindowGlassSource : ILiquidGlassSource, IDisposable
     public void Apply()
     {
         if (_disposed) return;
+        if (Resting)
+        {
+            // A switch flipped while resting waits for the window to show; then it wakes.
+            if (!Shown) return;
+            Resting = false;
+        }
         _paused = false;
         var exclude = LiquidGlassSources.ExcludeFromCapture && !LiquidGlassSources.AllowScreenshots;
         SetWindowDisplayAffinity(_hwnd, exclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
@@ -204,9 +210,32 @@ internal sealed class WindowGlassSource : ILiquidGlassSource, IDisposable
 
     private bool _paused;
 
+    /// <summary>Whether the window is on the screen: visible and not minimised.</summary>
+    private bool Shown => IsWindowVisible(_hwnd) && !IsIconic(_hwnd);
+
+    /// <summary>
+    /// Resting (perf review 17): the App hidden a while, the window let go of its glass's GPU path or live picture, and
+    /// with them, once every window has, the monitor's capture, its device, desktop copy, move maps and swap chain. The
+    /// pieces keep the tone they last read, so the ink doesn't change under them. Shown again, the window takes the path
+    /// afresh (<see cref="Apply"/>): its glass draws nothing until the first frame, which copies the whole desktop.
+    /// </summary>
+    internal bool Resting { get; private set; }
+
+    /// <summary>Lets go of the live glass while the window is hidden or minimised (<see cref="Resting"/>); false when
+    /// there was nothing to let go of, or the window shows.</summary>
+    internal bool Rest()
+    {
+        if (_disposed || Resting || Shown || (_gpu == null && _subscriber == null)) return false;
+        Resting = true;
+        StopGpu();
+        StopLive();
+        Set(LiquidGlassSourceKind.None, null, Rect.Empty);
+        return true;
+    }
+
     private void Follow()
     {
-        var shown = IsWindowVisible(_hwnd) && !IsIconic(_hwnd) && !_paused;
+        var shown = Shown && !_paused;
         var monitor = MonitorFromWindow(_hwnd, MONITOR_DEFAULTTONEAREST);
         if (_gpu != null)
         {
@@ -338,6 +367,10 @@ internal sealed class WindowGlassSource : ILiquidGlassSource, IDisposable
         if (GlassPower.Notified(msg, wParam, lParam)) return IntPtr.Zero;
         switch (msg)
         {
+            case WM_WINDOWPOSCHANGED or WM_SIZE when Resting && Shown:
+                // Shown again after a rest: the glass's path afresh, before WPF draws the window's first frame.
+                Apply();
+                break;
             case WM_WINDOWPOSCHANGED when _gpu != null && Moved():
                 // A drag, a snap, a resize: the pieces take their new places, the glass is drawn there at once from the
                 // desktop copy, and only then does the glass's window follow, so both show in the same frame.

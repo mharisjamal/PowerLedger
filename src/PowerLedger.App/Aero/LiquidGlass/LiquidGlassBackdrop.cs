@@ -271,7 +271,8 @@ internal sealed class LiquidGlassBackdrop : FrameworkElement
     /// per picture), or, for a nested piece, its finished glass over the outer piece's tone where it lies.</summary>
     private void MeasureTone()
     {
-        if (_gpu != null) return;
+        // Resting, the window hidden: the last tone stays, so the ink is as it was when the window shows again.
+        if (_gpu != null || _source is WindowGlassSource { Resting: true }) return;
         if (ScreenBox() is not { } box)
         {
             ClearTone();

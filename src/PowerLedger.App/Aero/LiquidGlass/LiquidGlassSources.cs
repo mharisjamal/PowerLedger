@@ -136,6 +136,10 @@ internal static class LiquidGlassSources
         (gone as IDisposable)?.Dispose();
     }
 
+    /// <summary>Every hidden or minimised window lets go of its live glass (perf review 17, <see cref="WindowGlassSource.Rest"/>);
+    /// how many did. On the UI thread.</summary>
+    public static int Rest() => Live.OfType<WindowGlassSource>().Count(source => source.Rest());
+
     private static void ApplyAll()
     {
         foreach (var source in Live.OfType<WindowGlassSource>()) source.Apply();

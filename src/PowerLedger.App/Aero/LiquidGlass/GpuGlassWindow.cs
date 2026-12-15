@@ -38,6 +38,28 @@ internal static class D3D9Bridge
             return device;
         }
     }
+
+    /// <summary>How many devices are held now, for the tests.</summary>
+    internal static int Count
+    {
+        get
+        {
+            lock (Devices) return Devices.Count + (_d3d9 != IntPtr.Zero ? 1 : 0);
+        }
+    }
+
+    /// <summary>Lets go of every device and Direct3D 9Ex itself (perf review 17: the App hidden a minute); the next
+    /// <see cref="For"/> makes them again. Only once no window shows a picture made through them.</summary>
+    public static void Release()
+    {
+        lock (Devices)
+        {
+            foreach (var device in Devices.Values) CaptureNative.Release(device);
+            Devices.Clear();
+            CaptureNative.Release(_d3d9);
+            _d3d9 = IntPtr.Zero;
+        }
+    }
 }
 
 /// <summary>
