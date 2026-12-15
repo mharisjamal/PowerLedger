@@ -109,6 +109,13 @@ internal partial class AeroWindow
         if (!_intro.Manual && LookIntro.IsVisible) GotItButton.Focus();
     }
 
+    /// <summary>Perf review 17: the App hidden a minute, an intro still open (waiting on its poster, or at its end for
+    /// Replay) closes, and the player lets go of its decoder. The banner then shows as after any close.</summary>
+    internal void RestIntroVideo()
+    {
+        if (_intro is { State: not IntroState.Closed }) _intro.Close();
+    }
+
     /// <summary>The window closing: the video stops and lets go, and the window hears no more of it.</summary>
     private void StopIntroVideo()
     {

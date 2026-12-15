@@ -113,6 +113,29 @@ public sealed class AeroIntroWindowTests : IDisposable
 
     private static Button IntroButton(AeroWindow window, string name) => UiHarness.Find<Button>(window.Modal!, b => b.Name == name)!;
 
+    /// <summary>Perf review 17: the App hidden a minute with the intro at its end (Replay offered), the intro closes and its
+    /// player lets go of the decoder; the banner shows as after any close. A rest with none open does nothing.</summary>
+    [Fact]
+    public void At_rest_an_intro_left_at_its_end_closes_and_lets_its_player_go()
+    {
+        using var saver = new FakeSaver();
+        var ui = AeroFixtures.Moved();
+        var shell = AeroFixtures.Shell(saver, ui);
+        OnWindow(shell, () => Player(), reduced: false, (window, players) =>
+        {
+            window.IntroPlaying.ShouldBeTrue();
+            players.Single().End();
+            window.Hide();
+            window.RestIntroVideo();
+            players.Single().Disposed.ShouldBeTrue("the decoder let go");
+            window.IntroPlaying.ShouldBeFalse();
+            window.Modal.ShouldBeNull("its dialog gone");
+            Banner(window).Visibility.ShouldBe(Visibility.Visible);
+            window.RestIntroVideo();
+            players.Count.ShouldBe(1, "nothing opened again");
+        });
+    }
+
     [Fact]
     public void The_first_open_after_the_move_plays_the_intro_muted_before_the_banner_and_esc_takes_it_to_the_banner()
     {

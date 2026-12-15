@@ -861,9 +861,51 @@ internal sealed class MonitorCapture : IDisposable
             CaptureNative.Release(_still);
             _still = IntPtr.Zero;
             CaptureNative.Release(_desktop);
+            _desktop = IntPtr.Zero;
+            Trim(_device, _context);
             CaptureNative.Release(_context);
             CaptureNative.Release(_device);
             _desktop = _context = _device = IntPtr.Zero;
+        }
+    }
+
+    /// <summary>Perf review 17: before the device goes, the driver's own buffers made for it are handed back
+    /// (IDXGIDevice3::Trim, after the context lets go of everything bound and flushes), so nothing the driver keeps for
+    /// the device's sake outlives it.</summary>
+    private static void Trim(IntPtr device, IntPtr context)
+    {
+        if (device == IntPtr.Zero) return;
+        if (context != IntPtr.Zero)
+        {
+            GpuNative.ClearState(context);
+            GpuNative.Flush(context);
+        }
+        if (QueryInterface(device, GpuNative.IID_IDXGIDevice3, out var dxgi) < 0) return;
+        GpuNative.TrimDevice(dxgi);
+        CaptureNative.Release(dxgi);
+    }
+
+    /// <summary>Waits up to <paramref name="within"/> for every session let go to end its thread, and with it its device
+    /// (each ends at once once its last window has gone: it was waiting for a wake). True when all have.</summary>
+    internal static bool AwaitEnded(TimeSpan within)
+    {
+        Thread[] ending;
+        lock (Sessions) ending = [.. Ending.Values];
+        var until = Stopwatch.GetTimestamp() + (long)(within.TotalSeconds * Stopwatch.Frequency);
+        foreach (var thread in ending)
+        {
+            var left = TimeSpan.FromSeconds(Math.Max(0, (until - Stopwatch.GetTimestamp()) / (double)Stopwatch.Frequency));
+            if (!thread.Join(left)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>How many monitors have a session now, for the tests.</summary>
+    internal static int SessionCount
+    {
+        get
+        {
+            lock (Sessions) return Sessions.Count;
         }
     }
 

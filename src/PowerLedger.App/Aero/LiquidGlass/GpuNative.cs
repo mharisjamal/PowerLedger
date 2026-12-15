@@ -338,6 +338,11 @@ internal static unsafe class GpuNative
 
     public static void Flush(IntPtr context) => ((delegate* unmanaged[Stdcall]<IntPtr, void>)V(context)[111])(context);
 
+    // IDXGIDevice3: 17 Trim (after IDXGIObject's 7, IDXGIDevice's 5, IDXGIDevice1's 2 and IDXGIDevice2's 3).
+    public static readonly Guid IID_IDXGIDevice3 = new("6007896c-3244-4afd-bf18-a6d3beda5023");
+
+    public static void TrimDevice(IntPtr dxgiDevice3) => ((delegate* unmanaged[Stdcall]<IntPtr, void>)V(dxgiDevice3)[17])(dxgiDevice3);
+
     // IDXGIDevice: 7 GetAdapter. IDXGIAdapter: 8 GetDesc. IDXGIResource: 8 GetSharedHandle.
     public static int GetAdapter(IntPtr dxgiDevice, out IntPtr adapter)
     {

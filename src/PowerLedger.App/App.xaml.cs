@@ -66,6 +66,7 @@ public partial class App : Application
     private bool _exiting;
     private AeroAccess? _aero;
     private WindowWatch? _watch;
+    private HiddenRest? _rest;
     private (bool Visible, bool OnScreen)? _reportedWindows;
     private readonly EfficiencyMode _efficiency = new(on => ProcessQos.Efficient(on));
 
@@ -229,6 +230,8 @@ public partial class App : Application
         if (_watch is not { } watch) return;
         if (_now is not null) _now.IsWatched = watch.Shows;
         _efficiency.Windows(watch.Shows);
+        // Perf review 17: every window hidden a minute, the glass, the intro's decoder and spare memory go.
+        (_rest ??= new HiddenRest(() => MemoryRest.Release(_looks is { IsOpen: true } looks ? looks.Current.Window : null))).Shows(watch.Shows);
         var windows = (watch.Visible, watch.Shows);
         if (_reportedWindows == windows) return;
         _reportedWindows = windows;
@@ -609,6 +612,7 @@ public partial class App : Application
             _brightness?.Dispose();
             _brightnessReader?.Dispose();
             _feedbackRetryTimer?.Dispose();
+            _rest?.Dispose();
             _aero?.Dispose();
             _feedbackWindow?.Close();
             _whatsNewWindow?.Close();
