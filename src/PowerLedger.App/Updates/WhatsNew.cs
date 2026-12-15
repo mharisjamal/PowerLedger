@@ -8,6 +8,18 @@ internal static class WhatsNew
     /// <summary>Newest first: <see cref="Since"/> relies on this order.</summary>
     public static IReadOnlyList<(string Version, IReadOnlyList<string> Points)> Releases { get; } =
     [
+        ("0.13.0",
+        [
+            "PowerLedger reads a Shelly, a Kasa energy plug or a Home Assistant power sensor on your network as your PC's wall meter; set it up in Settings under Smart plug.",
+            "Desktops learn from a smart plug, UPS or power meter, so readings stay calibrated after it's gone.",
+            "See which apps kept your PC busy while you were away, with how long and how much.",
+            "New setting: get told when an app uses power in the background. Off until you turn it on.",
+            "The overlay names the app using the most power right now.",
+            "Open an app on the Apps page to see Windows' own estimate of its energy; Settings says how closely Windows and PowerLedger agree.",
+            "Processor load counts clock speed, like Task Manager; NVIDIA cards use their own power limit; AMD readings are checked against AMD's driver.",
+            "Aero's top bar matches the design: minimise, maximise and close slide out when you point at it; Your PCs shows every PC's watts; dialogs and menus bend the panes beneath them like real glass.",
+            "PowerLedger uses far less memory: the background service is lighter, and the app frees its glass after a minute in the tray.",
+        ]),
         ("0.12.1",
         [
             "The Apps page now gives a busy app the power it adds, so the busiest app no longer reads about 15% low and apps quietly running in the background no longer take a share of it.",
