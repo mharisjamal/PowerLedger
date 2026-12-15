@@ -59,5 +59,6 @@ internal static class StoredSettings
             : type == typeof(MachineProfile) ? new MachineProfile()
             : type == typeof(MonitorChoice) ? new MonitorChoice()
             : type == typeof(NutSettings) ? new NutSettings()
+            : type == typeof(PlugSettings) ? new PlugSettings()
             : null;
 }

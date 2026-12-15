@@ -48,7 +48,34 @@ public class StoredSettingsTests
             ReadPowerSupply = false,
         },
         Nut = new NutSettings { Host = "nas.local", Port = 3500, Ups = "myups", Username = "monitor", HasPassword = true },
+        Plug = new PlugSettings
+        {
+            Kind = PlugKind.HomeAssistant,
+            Address = "http://homeassistant.local:8123",
+            Entity = "sensor.pc_plug_power",
+            EnergyEntity = "sensor.pc_plug_energy",
+            Name = "PC plug",
+            Load = PlugLoad.ThisPcAndMonitors,
+            HasSecret = true,
+        },
     };
+
+    [Fact]
+    public void A_smart_plug_is_stored_and_read_back_whole_and_settings_without_one_read_it_as_off()
+    {
+        var loaded = PipeProtocol.DeserializeSettings(PipeProtocol.SerializeSettings(Chosen)).ShouldNotBeNull();
+        loaded.Plug.ShouldBe(Chosen.Plug);
+        loaded.ShouldBe(Chosen);
+
+        var stored = JsonNode.Parse(PipeProtocol.SerializeSettings(Chosen))!.AsObject();
+        stored.Remove("plug");
+        PipeProtocol.DeserializeSettings(stored.ToJsonString()).ShouldNotBeNull().Plug.ShouldBe(PlugSettings.Off);
+
+        var bare = JsonNode.Parse(PipeProtocol.SerializeSettings(Chosen))!.AsObject();
+        bare["plug"] = new JsonObject { ["kind"] = (int)PlugKind.Shelly };
+        PipeProtocol.DeserializeSettings(bare.ToJsonString()).ShouldNotBeNull().Plug
+            .ShouldBe(PlugSettings.Off with { Kind = PlugKind.Shelly });
+    }
 
     [Fact]
     public void Settings_are_stored_exactly_as_reflection_stored_them()
