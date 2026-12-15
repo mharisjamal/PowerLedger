@@ -46,8 +46,13 @@ public class UiHarnessTests
     public void Ui_work_that_asks_for_the_ui_thread_again_runs_at_once()
         => UiHarness.OnUi(() => UiHarness.OnUi(() => 42)).ShouldBe(42);
 
-    /// <summary>Four times as many tests waiting for the UI thread as the pool keeps threads for, and
-    /// work queued to the pool after them still runs at once rather than after the pool has slowly grown past them.</summary>
+    /// <summary>
+    /// Four times as many tests waiting for the UI thread as the pool keeps threads for, and work queued to the pool after
+    /// them still runs at once rather than after the pool has slowly grown past them. The waiters are given their 200 ms
+    /// on a thread of the test's own: on a timer, which fires through the pool too, the pause lasted as long as the pool
+    /// took to grow past them and the probe measured nothing (Plan AG: 2 runs in 10, the pool stuck at 8 threads for 30 s
+    /// with 27 waiters queued, and the probe waited until the holder gave up).
+    /// </summary>
     [Fact]
     public async Task Tests_waiting_their_turn_leave_the_thread_pool_free_for_everything_else()
     {
@@ -60,10 +65,20 @@ public class UiHarnessTests
         }));
         holding.Wait();
         ThreadPool.GetMinThreads(out var minimum, out _);
-        var waiting = Enumerable.Range(0, 4 * minimum).Select(_ => Task.Run(() => UiHarness.OnUi(() => { }))).ToList();
-        await Task.Delay(200);   // the waiters have taken their threads
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        var ran = await Task.Run(() => watch.ElapsedMilliseconds);
+        // Queued from a thread of its own, as the rest of the process queues work: to the pool's shared queue, in order.
+        // From a pool thread they would go on that thread's own queue, whose last item it takes first: the probe.
+        List<Task> waiting = [];
+        Task<long>? probe = null;
+        var queuer = new Thread(() =>
+        {
+            waiting.AddRange(Enumerable.Range(0, 4 * minimum).Select(_ => Task.Run(() => UiHarness.OnUi(() => { }))));
+            Thread.Sleep(200);   // the waiters have taken their threads
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            probe = Task.Run(() => watch.ElapsedMilliseconds);
+        });
+        queuer.Start();
+        queuer.Join();
+        var ran = await probe!;
         release.Set();
         await holder;
         await Task.WhenAll(waiting);

@@ -26,10 +26,13 @@ internal static class UiHarness
     /// Runs <paramref name="work"/> on the application's thread, and throws here what it threw there. One test's work at
     /// a time: a test waits its turn here, not in the dispatcher's queue, where another test's pump would run it in the
     /// middle of that test (its windows took the keyboard focus, shut tooltips and menus and swapped the palette under
-    /// the other's renders). Work already on the application's thread runs at once. A test waits on tasks, for its turn
-    /// and for its work, as the thread pool adds a thread for a pool thread blocked on a task: blocked on
-    /// Dispatcher.Invoke, the tests waiting for the one UI thread held the pool's threads, and the rest of the process
-    /// (a pipe's accept, a sign-in's continuation, WaitFor's own timer) queued behind them for seconds.
+    /// the other's renders). Work already on the application's thread runs at once. Tests waiting for the one UI thread
+    /// on pool threads hold those threads, and the rest of the process (a pipe's accept, a sign-in's continuation,
+    /// WaitFor's own timer) queued behind them for seconds; so while a pool thread waits here, the pool's least worker
+    /// count is one higher (Plan AG). It waits on a plain event, not on a task: a pool thread blocked in Task.Wait hands
+    /// the pool's growth to its own blocking rule, which held the pool at 9 threads with the least set to 15 and 31
+    /// items queued, adding one every 650 ms (2 runs in 10 of UiHarnessTests waited 30 s), while a new thread started in
+    /// under a millisecond.
     /// </summary>
     public static void OnUi(Action work)
     {
@@ -38,14 +41,51 @@ internal static class UiHarness
             Run(work);
             return;
         }
-        Turn.WaitAsync().Wait();
+        // A pool thread waiting here is one the pool no longer has: the pool keeps one more at the ready while it waits.
+        var pooled = Thread.CurrentThread.IsThreadPoolThread;
+        if (pooled) Holding(+1);
         try
         {
-            Ui.Value.InvokeAsync(() => Run(work), DispatcherPriority.Send).Task.Wait();
+            Turn.Wait();
+            try
+            {
+                var task = Ui.Value.InvokeAsync(() => Run(work), DispatcherPriority.Send).Task;
+                using (var done = new ManualResetEventSlim())
+                {
+                    task.ContinueWith(_ => done.Set(), TaskContinuationOptions.ExecuteSynchronously);
+                    done.Wait();
+                }
+                task.GetAwaiter().GetResult();
+            }
+            finally
+            {
+                Turn.Release();
+            }
         }
         finally
         {
-            Turn.Release();
+            if (pooled) Holding(-1);
+        }
+    }
+
+    private static readonly object HeldLock = new();
+    private static int _held;
+    private static readonly int BaseWorkers = MinWorkers();
+
+    private static int MinWorkers()
+    {
+        ThreadPool.GetMinThreads(out var workers, out _);
+        return workers;
+    }
+
+    /// <summary>The pool's least worker threads raised by the pool threads waiting in <see cref="OnUi(Action)"/>.</summary>
+    private static void Holding(int change)
+    {
+        lock (HeldLock)
+        {
+            _held += change;
+            ThreadPool.GetMinThreads(out _, out var io);
+            ThreadPool.SetMinThreads(BaseWorkers + _held, io);
         }
     }
 
