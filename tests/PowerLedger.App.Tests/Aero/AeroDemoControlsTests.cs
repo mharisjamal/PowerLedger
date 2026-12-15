@@ -90,7 +90,7 @@ public class AeroDemoControlsTests
         });
 
     /// <summary>0.10.9: the mockup's chrome has no Replay intro or Play tour; they are Settings' buttons, and the window's
-    /// minimise, maximise and close sit on the top bar's capsule after Home.</summary>
+    /// minimise, maximise and close sit on the top bar's capsule (Plan AG: at its left end, open while it is in use).</summary>
     [Fact]
     public void The_demos_controls_are_in_settings_and_the_windows_buttons_on_the_top_bar()
         => UiHarness.OnUi(() =>
@@ -108,7 +108,8 @@ public class AeroDemoControlsTests
                 var buttons = MidnightHost.AllOf<Button>((DependencyObject)window.FindName("WindowButtons")).ToList();
                 buttons.Select(AutomationProperties.GetName).ShouldBe(["Minimize", "Maximize", "Close"]);
                 buttons.ShouldAllBe(button => button.Style == window.FindResource("A.WindowBtn"));
-                MidnightHost.AllOf<Button>(group).Select(AutomationProperties.GetName).ShouldBe(["Approvals and alerts", "Household", "Minimize", "Maximize", "Close"]);
+                // Plan AG: the window's buttons wait at the capsule's left end, before the mockup's own.
+                MidnightHost.AllOf<Button>(group).Select(AutomationProperties.GetName).ShouldBe(["Minimize", "Maximize", "Close", "Approvals and alerts", "Household"]);
 
                 shell.Page = Page.Settings;
                 UiHarness.PumpUntil(() => window.PageHost.Showing is PowerLedger.App.Aero.SettingsView { IsLoaded: true }, TimeSpan.FromSeconds(5), "Settings");

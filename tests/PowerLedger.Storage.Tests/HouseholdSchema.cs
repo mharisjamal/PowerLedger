@@ -34,7 +34,7 @@ internal static class HouseholdSchema
 
     public static void AddRow(
         TestDatabase t, string deviceId, long hourMs, double energyWh, long? costMicro, string? currency, long changedMs,
-        double cpuWh = 0, double gpuWh = 0, double displayWh = 0, double restWh = 0)
+        double cpuWh = 0, double gpuWh = 0, double displayWh = 0, double restWh = 0, double onSeconds = 3600)
     {
         using var c = t.Db.Open();
         using var cmd = c.CreateCommand();
@@ -44,8 +44,9 @@ internal static class HouseholdSchema
                 on_s, battery_s, idle_s, measured_s, calibrated_s, estimated_s, cost_micro, currency, changed_ms)
             VALUES (
                 $device, $hour, $energy, $cpu, $gpu, $display, $rest, 0, 0,
-                3600, 0, 0, 3600, 0, 0, $cost, $currency, $changed)
+                $on, 0, 0, $on, 0, 0, $cost, $currency, $changed)
             """;
+        Rows.Add(cmd, "$on", onSeconds);
         Rows.Add(cmd, "$device", deviceId);
         Rows.Add(cmd, "$hour", hourMs);
         Rows.Add(cmd, "$energy", energyWh);

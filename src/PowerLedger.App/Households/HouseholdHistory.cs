@@ -5,9 +5,10 @@ using PowerLedger.Storage;
 namespace PowerLedger.App;
 
 /// <summary>Today's, this week's and this month's household totals, and every member, from one set of reads so they
-/// agree (households design §2).</summary>
+/// agree (households design §2); and each PC's newest hour awake (Plan AG), for what Aero's "Your PCs" says it draws.</summary>
 internal sealed record HouseholdSnapshot(
-    HouseholdRangeTotals Today, HouseholdRangeTotals Week, HouseholdRangeTotals Month, IReadOnlyList<HouseholdMemberRow> Members);
+    HouseholdRangeTotals Today, HouseholdRangeTotals Week, HouseholdRangeTotals Month, IReadOnlyList<HouseholdMemberRow> Members,
+    IReadOnlyList<DeviceLatestHour>? Latest = null);
 
 /// <summary>One PC's own report, and the household's total, for the report's range (Plan N task A5).</summary>
 internal sealed record HouseholdReportSnapshot(HouseholdRangeTotals Totals, IReadOnlyList<DeviceReport> Devices, IReadOnlyList<HouseholdMemberRow> Members);
@@ -38,7 +39,8 @@ internal sealed class HouseholdHistory(SqliteDatabase database) : IHouseholdHist
                 queries.Totals(today.From, today.To),
                 queries.Totals(week.From, week.To),
                 queries.Totals(month.From, month.To),
-                queries.Members());
+                queries.Members(),
+                queries.LatestHours());
         }
         catch (SqliteException)
         {

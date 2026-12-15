@@ -28,6 +28,7 @@ public class LiquidGlassCpu(ITestOutputHelper output)
     [Theory]
     [InlineData("main-rest", true)]
     [InlineData("main-rest", false)]
+    [InlineData("main-dialog", true)]
     [InlineData("main-video", true)]
     [InlineData("main-video", false)]
     [InlineData("overlay-rest", true)]
@@ -153,6 +154,8 @@ public class LiquidGlassCpu(ITestOutputHelper output)
             if (energySaver) GlassPowerForTests(true);
             UiHarness.Pump(TimeSpan.FromSeconds(4));
             if (scene == "hidden") shown.Hide();
+            // Plan AG: a dialog open over the page, at rest (its glass over the window's own content).
+            if (scene == "main-dialog" && shown is AeroWindow withDialog) withDialog.OpenModal(null, new Border { Height = 200 });
             UiHarness.Pump(TimeSpan.FromSeconds(6));   // the runtime's tiered compilation settles
 
             using var process = Process.GetCurrentProcess();
@@ -187,8 +190,10 @@ public class LiquidGlassCpu(ITestOutputHelper output)
             var (presents1, copied1) = (Counter("Presents"), Counter("PixelsCopied"));
             var copy = presents1 is not { } p1 || copied1 is not { } c1 ? "the whole layer copied each present"
                 : p1 == presents0 ? "no presents" : FormattableString.Invariant($"{(c1 - copied0!.Value) * 4.0 / (p1 - presents0!.Value) / 1e6:0.00} MB copied a present");
+            // The median second too: other work on a shared PC spikes the process for seconds at a time (the spec's runs).
+            var median = shares.Order().ElementAt(shares.Count / 2);
             return FormattableString.Invariant(
-                $"{DateTime.Now:yyyy-MM-dd HH:mm} {Environment.GetEnvironmentVariable("PL_CPU_LABEL")} {scene} glass {(glass ? "on" : "none")}{(energySaver ? " energy-saver" : "")}: CPU {mean:0.00} % (seconds {shares.Min():0.0} to {shares.Max():0.0}), {(cycles1 - cycles0) / seconds / 1e6:0.0} M cycles/s (capture thread {captureCycles:0.00}); wakeups: capture thread {wakes:0.0}/s, process {allWakes:0.0}/s; frames taken {taken:0.0}/s, drawn {frames:0.0}/s, {copy}; {state}");
+                $"{DateTime.Now:yyyy-MM-dd HH:mm} {Environment.GetEnvironmentVariable("PL_CPU_LABEL")} {scene} glass {(glass ? "on" : "none")}{(energySaver ? " energy-saver" : "")}: CPU {mean:0.00} % (median second {median:0.00}, seconds {shares.Min():0.0} to {shares.Max():0.0}), {(cycles1 - cycles0) / seconds / 1e6:0.0} M cycles/s (capture thread {captureCycles:0.00}); wakeups: capture thread {wakes:0.0}/s, process {allWakes:0.0}/s; frames taken {taken:0.0}/s, drawn {frames:0.0}/s, {copy}; {state}");
         }
         finally
         {

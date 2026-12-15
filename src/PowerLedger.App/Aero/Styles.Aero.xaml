@@ -104,9 +104,10 @@
     <ControlTemplate x:Key="A.Glass.Template" TargetType="aero:GlassPanel">
         <Grid>
             <aero:LiquidGlassBackdrop x:Name="PART_Backdrop" CornerRadius="{TemplateBinding CornerRadius}" IsLive="{DynamicResource A.Glass.Live}" />
-            <!-- Empty but for a dialog or a toast, which float over the window's own panes: the window lays the stage under
-                 it here (AeroWindow.Frost), as the browser's backdrop filter would read the page beneath. -->
-            <Border x:Name="PART_Frost" IsHitTestVisible="False" />
+            <!-- Empty but for a dialog, a toast or a menu, which float over the window's own panes: the window lays its content
+                 under it here through the recipe (AeroWindow.Frost, ContentGlass), as the browser's backdrop filter reads the
+                 page beneath. It is the piece's backdrop, not its content, so a piece inside it never reads it (Plan AG). -->
+            <Border x:Name="PART_Frost" IsHitTestVisible="False" aero:LiquidGlassBackdrop.InBackdrop="False" />
             <aero:GlassShadow x:Name="PART_Shadow" aero:LiquidGlassBackdrop.InBackdrop="False" CornerRadius="{TemplateBinding CornerRadius}" Tint="{TemplateBinding Background}"
                               Glow="{DynamicResource A.Glass.Glow}" Casts="{TemplateBinding HasShadow}" Bubble="{TemplateBinding Bubble}" Lift="{TemplateBinding Lift}" />
             <Border x:Name="PART_Tint" CornerRadius="{TemplateBinding CornerRadius}" Background="{TemplateBinding Background}" IsHitTestVisible="False" />
@@ -244,10 +245,10 @@
         <Setter Property="Height" Value="40" />
         <Setter Property="Padding" Value="0" />
     </Style>
-    <!-- The window's own minimise, maximise and close (0.10.9): compact glyphs bare on the top bar's capsule, after Home
-         past a hairline, the mockup's 40 high, narrower than its icon buttons so the group still reads as its capsule. -->
+    <!-- The window's own minimise, maximise and close (Plan AG): bare on the top bar's capsule as the mockup's own buttons
+         are there (44 by 40, their glyphs at its icons' 19), at the capsule's left end while it is open for them. -->
     <Style x:Key="A.WindowBtn" TargetType="ButtonBase" BasedOn="{StaticResource A.CapBtn}">
-        <Setter Property="Width" Value="34" />
+        <Setter Property="Width" Value="44" />
         <Setter Property="Height" Value="40" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="Foreground" Value="{DynamicResource A.B.NavText}" />
@@ -1024,7 +1025,7 @@
                                 <DropShadowEffect BlurRadius="28" ShadowDepth="10" Direction="270" Opacity="0.5" Color="{DynamicResource A.C.Navy}" RenderingBias="Performance" />
                             </Border.Effect>
                         </Border>
-                        <aero:GlassPanel CornerRadius="{DynamicResource A.R.Menu}" Background="{DynamicResource A.B.MenuFill}" HasShadow="False">
+                        <aero:GlassPanel x:Name="PART_Glass" CornerRadius="{DynamicResource A.R.Menu}" Background="{DynamicResource A.B.MenuFill}" HasShadow="False">
                             <ItemsPresenter Margin="8" KeyboardNavigation.DirectionalNavigation="Cycle" />
                         </aero:GlassPanel>
                     </Grid>

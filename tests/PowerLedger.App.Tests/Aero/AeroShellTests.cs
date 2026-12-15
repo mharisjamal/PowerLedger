@@ -218,6 +218,11 @@ public class AeroShellTests
                 var frost = UiHarness.Find<System.Windows.Shapes.Rectangle>(window.Modal!, r => r.Fill is System.Windows.Media.VisualBrush { Visual: Grid { Name: "Stage" } });
                 frost.ShouldNotBeNull("the dialog is frosted with what is under it");
                 ((System.Windows.Media.VisualBrush)frost.Fill).Viewbox.Width.ShouldBeGreaterThan(window.Modal!.ActualWidth);
+                // Plan AG: what is under it goes through the recipe, the stage and the scrim, and its own glass is drawn over it.
+                var glass = UiHarness.Find<ContentGlass>(window.Modal!)!;
+                glass.Layers.ShouldContain(l => l is Grid && ((Grid)l).Name == "Stage");
+                UiHarness.Find<LiquidGlassBackdrop>(window.Modal!)!.OverContent.ShouldBeTrue();
+                LiquidGlassBackdrop.GetInBackdrop(System.Windows.Media.VisualTreeHelper.GetParent(glass)).ShouldBeFalse("a piece inside the dialog reads its content, not its backdrop");
                 UiHarness.Find<Border>(window, b => b.Name == "Scrim")!.IsVisible.ShouldBeTrue();
                 Key(window, System.Windows.Input.Key.Escape);
                 window.Modal.ShouldBeNull("Esc closes it");
@@ -255,8 +260,8 @@ public class AeroShellTests
                 element.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
                 names.Add(AutomationProperties.GetName((DependencyObject)Keyboard.FocusedElement));
             }
-            names.Take(11).ShouldBe(["This PC", "Laptop-2", "Service", "Search history", "Approvals and alerts", "Watts overlay", "Household", "Minimize", "Maximize", "Close", "Open report"],
-                "a group of pages is one stop, as a radio group is; then the PCs, the service, the top bar with the window's buttons, and the page");
+            names.Take(11).ShouldBe(["This PC", "Laptop-2", "Service", "Search history", "Minimize", "Maximize", "Close", "Approvals and alerts", "Watts overlay", "Household", "Open report"],
+                "a group of pages is one stop, as a radio group is; then the PCs, the service, the top bar with the window's buttons at its capsule's left end, and the page");
         });
     }
 

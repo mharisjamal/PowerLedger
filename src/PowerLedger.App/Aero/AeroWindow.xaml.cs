@@ -65,12 +65,14 @@ internal partial class AeroWindow : Window, IShellWindow
         _backdrop = new Backdrop(this, Room, _glass, () => theme.Current, onScreen: true, stage: Stage);
         UpdateRequiredCover.DataContext = updates;
         UpdateCover.Attach(UpdateRequiredCover, [Side, SearchGlass, BellPill, OverlayButton, HouseholdButton, Banners, Pages], UpdateNowButton);
+        Frost(UpdateModal, UpdateScrim);   // a dialog over the page, as any other (Plan AG)
         _size = new Extent(Width, Height);
         _minimum = new Extent(MinWidth, MinHeight);
         ShowIntro();
         ShowPcs();
         ShowBell();
         StartGrabBar();
+        StartCapsule();
         // Nothing in the shell changes until the window shows: a switch whose new window fails to show puts the page back
         // as it was, which a window that had already mapped it here would have changed under it (as MidnightWindow).
         shell.PropertyChanged += OnShellChanged;
@@ -90,6 +92,8 @@ internal partial class AeroWindow : Window, IShellWindow
             shell.Breakdown.ReadsApps = true;   // the other looks' History lists the apps again (Plan AE)
             _problemTimer.Stop();
             _toastTimer?.Stop();
+            _fold?.Stop();
+            _pcsTimer?.Stop();
             StopIntroVideo();
             _backdrop.Dispose();
             _glass.Dispose();
@@ -214,6 +218,7 @@ internal partial class AeroWindow : Window, IShellWindow
     {
         ShowOwnPage();
         AnnounceIntro();
+        ReadPcs(IsVisible);
         if (!IsVisible) return;
         ShowPcs();   // this PC's watts, which a reading leaves alone while the window is hidden
         if (_shell.Dashboard is { } dashboard) dashboard.Detailed = true;
@@ -252,6 +257,7 @@ internal partial class AeroWindow : Window, IShellWindow
         var narrow = ActualWidth > 0 && ActualWidth < NarrowBelow;
         SideColumn.Width = new GridLength(narrow ? SideNarrow : SideWide);
         Side.Padding = narrow ? new Thickness(9, 24, 9, 24) : new Thickness(14, 24, 14, 24);   // the mockup's padding
+        FitCapsule(narrow);
         Dispatcher.BeginInvoke(() => MovePill(animate: false), DispatcherPriority.Loaded);
     }
 
@@ -491,6 +497,29 @@ internal partial class AeroWindow : Window, IShellWindow
     private void OnInsightsChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(InsightsViewModel.Alerts)) ShowBell();
+    }
+
+    /// <summary>How often the household is read again while the window shows (Plan AG): another PC's watts in "Your PCs"
+    /// come with the household's hourly rows, and whether it is Offline follows the clock.</summary>
+    internal static readonly TimeSpan PcsEvery = TimeSpan.FromMinutes(5);
+
+    private DispatcherTimer? _pcsTimer;
+
+    /// <summary>Whether the household is being read again every <see cref="PcsEvery"/>, for a test: only while shown.</summary>
+    internal bool ReadsPcs => _pcsTimer is { IsEnabled: true };
+
+    private void ReadPcs(bool on)
+    {
+        if (!on)
+        {
+            _pcsTimer?.Stop();
+            return;
+        }
+        _pcsTimer ??= new DispatcherTimer(PcsEvery, DispatcherPriority.Background, (_, _) =>
+        {
+            if (_shell.Household.HasHousehold) _shell.Household.Refresh();
+        }, Dispatcher);
+        if (!_pcsTimer.IsEnabled) _pcsTimer.Start();
     }
 
     /// <summary>"Your PCs" and the household button's line, redrawn only when what they say has changed.</summary>

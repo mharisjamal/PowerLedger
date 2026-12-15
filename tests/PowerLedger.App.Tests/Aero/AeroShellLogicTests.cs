@@ -52,24 +52,33 @@ public class AeroShellLogicTests
     [InlineData(3, "3 PCs are waiting to join")]
     public void The_bell_words_the_approvals(int approvals, string line) => Bell.Approvals(approvals).ShouldBe(line);
 
+    /// <summary>Plan AG: as the mockup's "Your PCs" (This PC 146 W, Study PC 61 W), every PC with its watts: this PC's now,
+    /// another's over its newest hour (the household's rows come by the hour), or Offline when it has none lately. The
+    /// tooltip says which.</summary>
     [Fact]
-    public void Your_pcs_shows_this_pc_with_its_watts_now_and_the_others_with_this_months_energy()
+    public void Your_pcs_shows_this_pc_with_its_watts_now_and_the_others_with_their_watts_over_their_last_hour()
     {
         HouseholdMemberDisplay[] members =
         [
-            new("bbbb", "Laptop-2", "Laptop", false, "12.6", 0.27, "last seen 3 days ago", false),
-            new("aaaa", "Desktop-1", "Desktop", true, "34.2", 0.73, "synced", false),
+            new("bbbb", "Laptop-2", "Laptop", false, "12.6", 0.27, "synced 20 minutes ago", false, RecentWatts: 61.4),
+            new("aaaa", "Desktop-1", "Desktop", true, "34.2", 0.73, "", false, RecentWatts: 30),
+            new("dddd", "Study-PC", "Desktop", false, "3.10", 0, "last seen 3 days ago", false),
             new("cccc", "Old PC", "Desktop", false, "0", 0, "left", true),
         ];
 
         var rows = YourPcs.Rows(members, 34.4, English);
 
-        rows.Select(r => r.Name).ShouldBe(["This PC", "Laptop-2"], "this PC first, and a PC that left is left out");
-        rows[0].Figure.ShouldBe("34 W");
+        rows.Select(r => r.Name).ShouldBe(["This PC", "Laptop-2", "Study-PC"], "this PC first, and a PC that left is left out");
+        rows[0].Figure.ShouldBe("34 W", "this PC's watts now, not its last hour's");
+        rows[0].Detail.ShouldBe("34 W now");
         rows[0].IsThisPc.ShouldBeTrue();
         rows[0].Initials.ShouldBe(Initials.Letters("Desktop-1"));
-        rows[1].Figure.ShouldBe("12.6 kWh");
+        rows[1].Figure.ShouldBe("61 W");
+        rows[1].Detail.ShouldBe("61 W on average over its last hour");
         rows[1].Share.ShouldBe(0.27);
+        rows[1].Energy.ShouldBe("12.6 kWh", "This month's split keeps the month's energy");
+        rows[2].Figure.ShouldBe("Offline");
+        rows[2].Detail.ShouldBe("Offline, last seen 3 days ago");
     }
 
     [Fact]
