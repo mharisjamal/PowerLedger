@@ -56,6 +56,19 @@ internal sealed class HistoryReader(SqliteDatabase database) : IHistory, IRangeH
         }
     }
 
+    /// <summary>Windows' own estimates over the hours the apps were read for (Plan AG); none when they cannot be read.</summary>
+    public IReadOnlyDictionary<string, WindowsShare> Estimates(AppsRange apps)
+    {
+        try
+        {
+            return new WindowsEstimateQueries(database).Read(apps.From, apps.To);
+        }
+        catch (SqliteException)
+        {
+            return new Dictionary<string, WindowsShare>();
+        }
+    }
+
     public HistorySnapshot? Read(DateTimeOffset now, TimeZoneInfo zone)
     {
         try

@@ -189,6 +189,9 @@
                                                         </StackPanel>
                                                     </Border>
                                                 </WrapPanel>
+                                                <!-- Plan AG: Windows' own estimate of the app's energy, beside PowerLedger's. -->
+                                                <TextBlock Style="{StaticResource A.Text.Small}" Foreground="{DynamicResource A.B.Text2}" Margin="0,8,0,0" TextWrapping="Wrap"
+                                                           Text="{Binding WindowsEstimate}" Visibility="{Binding WindowsEstimate, Converter={StaticResource VisibleWhenText}}" />
                                                 <TextBlock Style="{StaticResource A.Page.Note}" Margin="0" Text="{Binding Note}" Visibility="{Binding Note, Converter={StaticResource VisibleWhenText}}" />
                                             </StackPanel>
                                         </StackPanel>

@@ -70,6 +70,10 @@ internal sealed record AppRow(string Key, AppRowKind Kind, string Name, string E
     /// <summary>The app ran mostly in the background: in front for less than half the time it ran.</summary>
     public bool Background { get; init; }
 
+    /// <summary>Windows' own estimate of the app's energy (Plan AG): "Windows' own estimate: 0.310 kWh", and what
+    /// PowerLedger counts in the same hours when Windows has reported only some of them; null without one.</summary>
+    public string? WindowsEstimate { get; init; }
+
     /// <summary>The opened line in words, for a screen reader's help text.</summary>
     public string Detail { get; init; } = "";
 
@@ -162,8 +166,9 @@ internal static class AppLedger
             : "Apps show here once PowerLedger has watched them for a few minutes.";
 
     /// <summary>The ledger's lines for <paramref name="range"/>, the line keyed <paramref name="open"/> opened; none
-    /// while the range has too little to show (<see cref="HasApps"/>).</summary>
-    public static IReadOnlyList<AppRow> Rows(AppsRange range, CultureInfo culture, string? open = null)
+    /// while the range has too little to show (<see cref="HasApps"/>). An app Windows' own estimate is given for in
+    /// <paramref name="estimates"/> shows it (Plan AG).</summary>
+    public static IReadOnlyList<AppRow> Rows(AppsRange range, CultureInfo culture, string? open = null, IReadOnlyDictionary<string, WindowsShare>? estimates = null)
     {
         if (!HasApps(range)) return [];
         AppUse? Find(string key) => range.Apps.FirstOrDefault(a => a.Key == key);
@@ -223,13 +228,26 @@ internal static class AppLedger
             }, app, null);
             var background = anyFront && app.RunSeconds > 0 && app.FrontSeconds < app.RunSeconds / 2;
             var front = !anyFront ? "" : app.FrontSeconds > 0 ? $", {Format.SpokenDuration(app.FrontSeconds)} of it in front" : ", never in front";
+            var estimate = Estimate(app);
             return row with
             {
                 Ran = "Ran " + Time(app.RunSeconds),
                 InFront = !anyFront ? null : app.FrontSeconds > 0 ? "In front " + Time(app.FrontSeconds) : "Never in front",
                 Background = background,
-                Detail = row.Detail + $" Ran {Format.SpokenDuration(app.RunSeconds)}{front}." + (background ? " Mostly in background." : ""),
+                WindowsEstimate = estimate is null ? null : "Windows' own estimate: " + estimate,
+                Detail = row.Detail + $" Ran {Format.SpokenDuration(app.RunSeconds)}{front}." + (background ? " Mostly in background." : "")
+                         + (estimate is null ? "" : $" Windows' own estimate {estimate}."),
             };
+        }
+
+        // Windows' own estimate in words: "0.310 kWh", and what PowerLedger counts in the same hours when Windows has
+        // reported only some of the app's, an hour or so behind.
+        string? Estimate(AppUse app)
+        {
+            if (estimates is null || !estimates.TryGetValue(app.Key, out var share) || !double.IsFinite(share.WindowsWh) || share.WindowsWh < 0) return null;
+            var wh = Wh(app);
+            var all = Format.Kwh(share.WindowsWh / 1000, culture) + " kWh";
+            return share.LedgerWh >= wh * 0.95 ? all : $"{all}, where PowerLedger counts {Format.Kwh(Clean(share.LedgerWh) / 1000, culture)} kWh";
         }
 
         var rows = listed.Select(App).ToList();

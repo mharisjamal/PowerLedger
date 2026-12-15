@@ -152,7 +152,9 @@ The Apps page shows how much energy each program on the PC used. To work it out,
 the PC, which programs run, how much processor and graphics time each takes, and which one has the window in front.
 It keeps one line per program per hour, for 400 days, in the history on the PC. None of it is ever sent: it is not in
 data sharing, not synced to a household, and not attached to feedback. Programs another account on the PC ran are
-shown to you only as "Other users", without their names.
+shown to you only as "Other users", without their names. To set Windows' own estimate beside each program's figure,
+the service also reads, on the PC, what Windows' System Resource Usage Monitor keeps of each program's energy, and
+keeps it in the same lines; it is never sent either.
 
 ## Changes
 

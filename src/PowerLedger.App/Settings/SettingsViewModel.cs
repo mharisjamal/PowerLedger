@@ -497,10 +497,12 @@ internal sealed class SettingsViewModel : ObservableObject, IDisposable
             : "A desktop learns from a smart plug, UPS or power meter while one measures it. None has yet, so its readings are estimated.";
     }
 
-    private static SourceLine Line(SourceStatus source)
+    internal static SourceLine Line(SourceStatus source)
     {
         var name = source.Name switch
         {
+            "windows-estimates" => "Windows' own estimates",            // Plan AG: how far Windows' estimates by app agree
+            "windows-model" => "Windows' power model",                    // and the power model tables Windows keeps
             "energy-meter" => "Processor energy meter",
             "battery" => "Battery",
             "cpu-load" => "Processor load",

@@ -107,6 +107,9 @@ internal static class ServiceHost
             provider.GetRequiredService<ISharingClient>(), provider.GetRequiredService<AppPolicy>(), SharingEnvironment.For(paths),
             provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<SharingWorker>>()));
         services.AddHostedService(provider => provider.GetRequiredService<HouseholdWorker>());
+        services.AddHostedService(provider => new WindowsEstimatesWorker(                    // Plan AG: Windows' own estimates by app
+            new SrumEstimates(), EstimateApps.ForThisPc, provider.GetRequiredService<SqliteDatabase>(), provider.GetRequiredService<StatusBoard>(),
+            provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<WindowsEstimatesWorker>>()));
         if (asService)
         {
             // Plan Q §4: only the installed service updates itself; a console run is a development build.
@@ -180,6 +183,7 @@ internal static class ServiceHost
             SignedIn: SleepKinds.SomeoneSignedIn,
             Hibernated: SleepKinds.Hibernated,
             Processes: static () => new WindowsProcesses(),
-            Foreground: signals.ForegroundProcesses);
+            Foreground: signals.ForegroundProcesses,
+            WindowsModel: EnergyEstimationRegistry.Read);
     }
 }

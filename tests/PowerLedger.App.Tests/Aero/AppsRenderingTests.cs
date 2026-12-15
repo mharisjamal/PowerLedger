@@ -141,6 +141,36 @@ public class AppsRenderingTests
         Sizes(30_000, "apps-open", "apps-open-screen");
     }
 
+    /// <summary>Plan AG: an opened app shows Windows' own estimate of its energy under its times, in both palettes, and a
+    /// screen reader hears it with the rest of the line.</summary>
+    [Fact]
+    public void An_opened_app_shows_windows_own_estimate_under_its_times()
+    {
+        var chrome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe").ToLowerInvariant();
+        OnUi(() =>
+        {
+            foreach (var theme in Themes)
+            {
+                var history = new FakeAppHistory { Estimates = _ => new Dictionary<string, WindowsShare> { [chrome] = new(312, 344) } };
+                var model = AppsFixtures.Screen(history: history);
+                model.Show();
+                var view = new AppsView { DataContext = model };
+                using var page = Page(view, Narrow, theme);
+                IconsRead(view);
+                var at = theme.ToString();
+                var line = Line(view, 0);
+                Find<Disclosure>(line)!.Activate();
+                var details = Find<StackPanel>(line, p => p.Name == "Details")!;
+                PumpUntil(() => details.IsVisible && details.Opacity >= 1, TimeSpan.FromSeconds(3), "the details faded in");
+
+                Find<TextBlock>(details, t => t.Text == "Windows' own estimate: 0.312 kWh").ShouldNotBeNull(at).IsVisible.ShouldBeTrue(at);
+                AutomationProperties.GetHelpText(Find<Disclosure>(line)!).ShouldEndWith(" Windows' own estimate 0.312 kWh.", Case.Sensitive, at);
+                page.Render("apps-open-windows");
+            }
+        });
+        Sizes(30_000, "apps-open-windows");
+    }
+
     [Fact]
     public void The_period_pill_slides_to_the_week_and_the_month_and_reads_them()
         => OnUi(() =>

@@ -37,10 +37,12 @@ internal sealed record LoopOptions(TimeSpan SensorTimeout, TimeSpan CalibrationS
 /// opened on the sensor thread at start. Left out, nothing is worked out by app.</param>
 /// <param name="Foreground">Fills a list with the process in front in each session whose App reported it lately (see
 /// <see cref="ServiceSignals.ForegroundProcesses"/>), asked once a tick. Left out, no app is ever in front.</param>
+/// <param name="WindowsModel">Windows' own power model tables (Plan AG), read once at start; their figures made for this PC
+/// stand in for the panel and drives where nothing measures them. Left out, none are read.</param>
 internal sealed record LoopEnvironment(
     Func<CancellationToken, ISensorSet> Sensors, Func<InventoryFacts> Inventory, Func<TimeSpan> SystemUptime, Func<bool> SystemShuttingDown, string? DatabaseNotice,
     Func<bool>? Watched = null, Func<BatteryCharge?>? Battery = null, Func<bool>? SignedIn = null, Func<DateTimeOffset, DateTimeOffset?>? Hibernated = null,
-    Func<IProcessSource>? Processes = null, Action<List<uint>>? Foreground = null);
+    Func<IProcessSource>? Processes = null, Action<List<uint>>? Foreground = null, Func<WindowsModelTables?>? WindowsModel = null);
 
 /// <summary>
 /// The service's heart (spec §3, §6, §7). Once a sample interval it reads the sensors, runs the model, feeds the
@@ -116,6 +118,7 @@ internal sealed class SamplingLoop : BackgroundService
     private long _databaseBytes;
     private int _failures;
     private AppWatch? _apps;
+    private WindowsDefaults? _windows;
     private int _appFailures;
     private int _appWriteFailures;
     private DateTimeOffset? _lastWake;
@@ -287,12 +290,36 @@ internal sealed class SamplingLoop : BackgroundService
         _rollups.CatchUp(now, TimeSpan.FromHours(_settings.RawRetentionHours), GapThreshold);
         var reason = _sessions.Start(now, _environment.SystemUptime(), _raw.Latest());
         _log.LogInformation("PowerLedger {Version} started ({Reason})", Version, reason);
+        ReadWindowsModel();
         Detect(now, stored);
         // Settings from before monitors were detected wait for a tick that finds one; a first run has none to carry over.
         _carryOverMonitors = stored is not null && ProfilePolicy.HasMonitorsToCarryOver(_settings.Profile);
         RefreshDatabaseSize();
         StartApps();
     }
+
+    /// <summary>Reads Windows' own power model once (Plan AG): what it made for this PC goes into the model, and the status
+    /// says what was found. Should the read fail, PowerLedger keeps its own figures.</summary>
+    private void ReadWindowsModel()
+    {
+        if (_environment.WindowsModel is not { } read) return;
+        WindowsModelTables? tables = null;
+        try
+        {
+            tables = read();
+        }
+        catch (Exception error)
+        {
+            _log.LogWarning(error, "Windows' own power model could not be read");
+        }
+        _windows = tables?.Defaults();
+        var text = tables?.Describe() ?? "Windows keeps no power model on this PC.";
+        _board.PublishLine(new SourceStatus(WindowsModelSource, tables is not null, text, 0, null));
+        _log.LogInformation("Windows' power model: {Text}", text);
+    }
+
+    /// <summary>The status line on Windows' own power model, which the App names "Windows' power model".</summary>
+    internal const string WindowsModelSource = "windows-model";
 
     /// <summary>Opens the processes for the energy by app (Plan AE) and takes the first look. Should Windows refuse, the
     /// service runs on without it.</summary>
@@ -380,7 +407,7 @@ internal sealed class SamplingLoop : BackgroundService
     {
         _settings = settings;
         _monitors.Choose(settings.Profile);
-        _model = ModelFactory.Build(settings, _facts!, _calibration.Learner, _monitors, _calibration.Wall);
+        _model = ModelFactory.Build(settings, _facts!, _calibration.Learner, _monitors, _calibration.Wall, _windows);
         _board.Publish(settings);
     }
 
