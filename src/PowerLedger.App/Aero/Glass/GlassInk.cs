@@ -250,6 +250,7 @@ internal sealed class GlassInk
     private readonly HashSet<FrameworkElement> _walked = [];
     private readonly List<FrameworkElement> _gone = [];
     private double[] _cellLight = [];
+    private Color[] _cellTop = [];
     private Color _tint;
     private bool _seen;
     private bool _mixed;
@@ -302,8 +303,13 @@ internal sealed class GlassInk
         if (_backdrop != null) _backdrop.ToneChanged -= Evaluate;
         _backdrop = backdrop;
         if (_backdrop != null) _backdrop.ToneChanged += Evaluate;
+        if (_shadow != null) _shadow.ShadeChanged -= Evaluate;
+        _shadow = _panel.Template?.FindName("PART_Shadow", _panel) as GlassShadow;
+        if (_shadow != null) _shadow.ShadeChanged += Evaluate;
         Evaluate();
     }
+
+    private GlassShadow? _shadow;
 
     /// <summary>
     /// Picks the ink for the backdrop's tone now and lays it (or lets go of it): the piece's own from the mean of what it
@@ -365,21 +371,38 @@ internal sealed class GlassInk
 
     private static bool IsHeld(Ink ink) => ink is Ink.WhiteHeld or Ink.DarkHeld;
 
-    /// <summary>Each cell's ground (the piece's tint over what its glass shows there) as a luminance, the darkest and the
-    /// brightest into <paramref name="least"/> and <paramref name="most"/> (left as they are where there are no cells);
-    /// true when a cell wants the other ink than the piece's.</summary>
+    /// <summary>Each cell's ground (the piece's tint over its own drop shadow over what its glass shows there) as a
+    /// luminance, the darkest and the brightest into <paramref name="least"/> and <paramref name="most"/> (left as they are
+    /// where there are no cells); true when a cell wants the other ink than the piece's.</summary>
     private bool Cells(bool dark, ref double least, ref double most)
     {
         var tones = _backdrop!.Tones;
         var count = tones.Count;
         if (count == 0) return false;
-        if (_cellLight.Length < count) _cellLight = new double[count];
+        if (_shadow == null && _panel.Template?.FindName("PART_Shadow", _panel) is GlassShadow shadow)
+        {
+            _shadow = shadow;
+            shadow.ShadeChanged += Evaluate;
+        }
+        if (_cellLight.Length < count) (_cellLight, _cellTop) = (new double[count], new Color[count]);
         _tint = Tint(_panel.Background);
         var cells = tones.Cells;
+        var dpi = VisualTreeHelper.GetDpi(_panel);
         (least, most) = (1, 0);
         for (var c = 0; c < count; c++)
         {
-            var light = _tint.A == 0 ? BackdropTone.Luminance(cells[c]) : BackdropTone.LuminanceOver(_tint, cells[c]);
+            // The piece's drop shadow darkens its glass where its content (a well, its bars) and its tint cast it (Plan AG):
+            // what its words sit on, under the tint.
+            var top = _tint;
+            if (_shadow != null)
+            {
+                var cell = tones.CellAt(c % tones.Cols, c / tones.Cols);
+                var shade = _shadow.Shade(new Point((cell.X + cell.Width / 2) / dpi.DpiScaleX, (cell.Y + cell.Height / 2) / dpi.DpiScaleY));
+                var black = (byte)Math.Round(Math.Clamp(shade, 0, 1) * 255);
+                if (black > 0) top = GlassMaterial.Layered(_tint, Color.FromArgb(black, 0, 0, 0));
+            }
+            _cellTop[c] = top;
+            var light = top.A == 0 ? BackdropTone.Luminance(cells[c]) : BackdropTone.LuminanceOver(top, cells[c]);
             _cellLight[c] = light;
             least = Math.Min(least, light);
             most = Math.Max(most, light);
@@ -568,6 +591,25 @@ internal sealed class GlassInk
         }
     }
 
+    /// <summary>The darkest and the brightest ground the ink sees under <paramref name="element"/>'s words, the fills it
+    /// sits in laid over the glass as <see cref="Walk"/> lays them; null where it covers no cells. For the tests.</summary>
+    internal (double Least, double Most)? GroundUnder(FrameworkElement element)
+    {
+        if (_backdrop?.Tone is null || _backdrop.Tones.Count == 0) return null;
+        var fills = new List<Color>();
+        for (var node = VisualTreeHelper.GetParent(element); node != null && !ReferenceEquals(node, _panel); node = VisualTreeHelper.GetParent(node))
+        {
+            if (node is FrameworkElement { } above && (above switch { Panel p => p.Background, Border b => b.Background, TextBlock t => t.Background, _ => null }) is { } brush)
+                fills.Add(Tint(brush, above.Opacity));
+        }
+        var fill = Colors.Transparent;
+        for (var k = fills.Count - 1; k >= 0; k--) fill = fills[k].A == 0 ? fill : GlassMaterial.Layered(fills[k], fill);
+        var dpi = VisualTreeHelper.GetDpi(_panel).DpiScaleX;
+        var box = element.TransformToAncestor(_panel).TransformBounds(InkBox(element));
+        var area = new Rect(box.X * dpi, box.Y * dpi, box.Width * dpi, box.Height * dpi);
+        return Extremes(area, fill, out var least, out var most, out _, out _) ? (least, most) : null;
+    }
+
     /// <summary>Where an element's ink lies in its own box: a line of text stretched across its row only where its words
     /// are (its measured width, placed as it aligns them); anything else its whole box.</summary>
     internal static Rect InkBox(FrameworkElement element)
@@ -601,9 +643,8 @@ internal sealed class GlassInk
         var tones = _backdrop!.Tones;
         if (!tones.Covered(area, out var i0, out var i1, out var j0, out var j1)) return false;
         var cells = tones.Cells;
-        // The fill over the piece's tint, as one colour over each cell.
-        var top = fill.A == 0 ? fill : _tint.A > 0 ? GlassMaterial.Layered(fill, _tint) : fill;
-        double Light(int c) => fill.A == 0 ? _cellLight[c] : BackdropTone.LuminanceOver(top, cells[c]);
+        // The fill over the piece's tint and shadow there, as one colour over each cell.
+        double Light(int c) => fill.A == 0 ? _cellLight[c] : BackdropTone.LuminanceOver(_cellTop[c].A > 0 ? GlassMaterial.Layered(fill, _cellTop[c]) : fill, cells[c]);
         for (var j = j0; j <= j1; j++)
         {
             for (var i = i0; i <= i1; i++)

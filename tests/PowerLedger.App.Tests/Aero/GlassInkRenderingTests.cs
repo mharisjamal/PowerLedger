@@ -122,6 +122,53 @@ public class GlassInkRenderingTests(ITestOutputHelper output)
         return results;
     }
 
+    /// <summary>
+    /// The pane's own drop shadow, cast by what its content paints (a solid block here, the Dashboard's well and bars),
+    /// lies over its glass under its words (Plan AG; the harsh desktop's '28' under the daily bars took the dark ink over
+    /// glass the shadow had made too dark for it). The ground the ink sees under a word beside the block is the one drawn
+    /// there, shadow and all.
+    /// </summary>
+    [Fact]
+    public void The_ink_sees_the_ground_its_pieces_own_shadow_darkens()
+        => UiHarness.OnUi(() =>
+        {
+            var block = new Border { Background = Brushes.Black, Width = 150 };
+            var word = new TextBlock { Text = "beside", FontSize = 26, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
+            DockPanel.SetDock(block, Dock.Left);
+            var scene = Show((_, _) => (150, 150, 150), new DockPanel { LastChildFill = true, Children = { block, word } });
+            using var motion = AeroMotion.Force(true);
+            try
+            {
+                var shadow = (GlassShadow)scene.Pane.Template.FindName("PART_Shadow", scene.Pane);
+                shadow.RefreshContent();
+                UiHarness.Pump(TimeSpan.FromMilliseconds(200));
+                shadow.ContentDropMap.ShouldNotBeNull("the block casts the content's shadow");
+                word.Opacity = 0;
+                var (without, bitmap) = Draw(scene);
+                word.Opacity = 1;
+                LiquidGlassProofTests.Write(bitmap, System.IO.Path.Combine(UiHarness.Folder, "aero-ink-own-shadow.png"));
+                var box = word.TransformToAncestor(scene.Window).TransformBounds(GlassInk.InkBox(word));
+                var drawn = new List<double>();
+                for (var y = (int)Math.Ceiling(box.Top); y < (int)box.Bottom; y++)
+                {
+                    for (var x = (int)Math.Ceiling(box.Left); x < (int)box.Right; x++)
+                    {
+                        var at = (y * W + x) * 4;
+                        drawn.Add(Contrast.Luminance(Color.FromRgb(without[at + 2], without[at + 1], without[at])));
+                    }
+                }
+                var (least, most) = scene.Pane.Ink.GroundUnder(word).ShouldNotBeNull();
+                output.WriteLine($"drawn under the word {drawn.Min():0.000} to {drawn.Max():0.000}; the ink sees {least:0.000} to {most:0.000}");
+                drawn.Max().ShouldBeGreaterThan(drawn.Min() + 0.02, "the shadow fades across the word");
+                least.ShouldBe(drawn.Min(), 0.015);
+                most.ShouldBe(drawn.Max(), 0.015);
+            }
+            finally
+            {
+                Close(scene);
+            }
+        });
+
     [Fact]
     public void Over_a_white_backdrop_the_ink_turns_dark_and_reads()
         => UiHarness.OnUi(() =>

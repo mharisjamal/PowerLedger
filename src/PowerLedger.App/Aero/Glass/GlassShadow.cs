@@ -117,6 +117,7 @@ public sealed class GlassShadow : FrameworkElement
         _contentDrop = ContentDropFor(panel, Alpha(Tint));
         _contentFor = new Size(panel.ActualWidth, panel.ActualHeight);
         InvalidateVisual();
+        ShadeChanged?.Invoke();
     }
 
     public CornerRadius CornerRadius { get => (CornerRadius)GetValue(CornerRadiusProperty); set => SetValue(CornerRadiusProperty, value); }
@@ -142,6 +143,72 @@ public sealed class GlassShadow : FrameworkElement
     /// <summary>The bitmap last drawn for the drop shadow, for a test.</summary>
     internal BitmapSource? DropMap => _drop;
 
+    /// <summary>The drop shadow's map for the piece's size, tint and glow now: made again only when one of them changed.</summary>
+    private BitmapSource? DropFor(double w, double h)
+    {
+        var radius = Math.Min(CornerRadius.TopLeft, Math.Min(w, h) / 2);
+        var tint = Alpha(Tint);
+        var glow = Math.Clamp(Glow, 0, 1);
+        var key = (new Size(w, h), radius, tint, glow);
+        if (_dropFor != key || _drop == null)
+        {
+            _drop = DropMapFor(w, h, tint, glow);
+            _dropFor = key;
+        }
+        return _drop;
+    }
+
+    /// <summary>Where the drop shadow's maps are drawn, stretched: the piece and the shadow's reach round it, moved by the
+    /// recipe's offset.</summary>
+    private static Rect DropRect(double w, double h)
+        => new(-DropReach + LiquidGlassRecipe.ShadowX, -DropReach + LiquidGlassRecipe.ShadowY, w + 2 * DropReach, h + 2 * DropReach);
+
+    /// <summary>Raised when the content's shadow was worked out again, so the ink looks at what lies under its words again.</summary>
+    internal event Action? ShadeChanged;
+
+    private readonly Dictionary<BitmapSource, byte[]> _alphas = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// How much the drop shadow darkens the glass at <paramref name="at"/> (the piece's own units): the black's alpha, 0 to
+    /// 1, of the tint's and edge's shadow and the content's together, as they are drawn (Plan AG). The shadow lies over the
+    /// backdrop and under the tint and the content, so the words read on the glass it darkens: the ink takes it in.
+    /// None where nothing is cast or the shadow isn't shown.
+    /// </summary>
+    internal double Shade(Point at)
+    {
+        double w = ActualWidth, h = ActualHeight;
+        if (!Casts || !IsVisible || w <= 0 || h <= 0) return 0;
+        var rect = DropRect(w, h);
+        var drop = Sample(DropFor(w, h), rect, at);
+        var content = _contentDrop != null && _contentFor == new Size(w, h) ? Sample(_contentDrop, rect, at) : 0;
+        return 1 - (1 - drop) * (1 - content);
+    }
+
+    /// <summary>A map's alpha at <paramref name="at"/>, the map stretched over <paramref name="rect"/> and read between its
+    /// pixels as WPF draws it, smoothly.</summary>
+    private double Sample(BitmapSource? map, Rect rect, Point at)
+    {
+        if (map == null) return 0;
+        int cols = map.PixelWidth, rows = map.PixelHeight;
+        if (!_alphas.TryGetValue(map, out var alpha))
+        {
+            var pixels = new byte[cols * rows * 4];
+            map.CopyPixels(pixels, cols * 4, 0);
+            alpha = new byte[cols * rows];
+            for (var i = 0; i < alpha.Length; i++) alpha[i] = pixels[i * 4 + 3];
+            // Only the maps drawn now are kept.
+            foreach (var old in _alphas.Keys.Where(k => !ReferenceEquals(k, _drop) && !ReferenceEquals(k, _contentDrop)).ToList()) _alphas.Remove(old);
+            _alphas[map] = alpha;
+        }
+        var x = Math.Clamp((at.X - rect.X) / rect.Width * cols - 0.5, 0, cols - 1);
+        var y = Math.Clamp((at.Y - rect.Y) / rect.Height * rows - 0.5, 0, rows - 1);
+        int x0 = (int)x, y0 = (int)y, x1 = Math.Min(x0 + 1, cols - 1), y1 = Math.Min(y0 + 1, rows - 1);
+        double fx = x - x0, fy = y - y0;
+        double top = alpha[y0 * cols + x0] * (1 - fx) + alpha[y0 * cols + x1] * fx;
+        double bottom = alpha[y1 * cols + x0] * (1 - fx) + alpha[y1 * cols + x1] * fx;
+        return (top * (1 - fy) + bottom * fy) / 255;
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
@@ -165,16 +232,8 @@ public sealed class GlassShadow : FrameworkElement
         }
         if (Casts)
         {
-            var tint = Alpha(Tint);
-            var glow = Math.Clamp(Glow, 0, 1);
-            var key = (new Size(w, h), radius, tint, glow);
-            if (_dropFor != key || _drop == null)
-            {
-                _drop = DropMapFor(w, h, tint, glow);
-                _dropFor = key;
-            }
-            var at = new Rect(-DropReach + LiquidGlassRecipe.ShadowX, -DropReach + LiquidGlassRecipe.ShadowY, w + 2 * DropReach, h + 2 * DropReach);
-            if (_drop != null) dc.DrawImage(_drop, at);
+            var at = DropRect(w, h);
+            if (DropFor(w, h) is { } drop) dc.DrawImage(drop, at);
             if (_contentDrop != null && _contentFor == new Size(w, h)) dc.DrawImage(_contentDrop, at);
         }
     }
